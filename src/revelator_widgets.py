@@ -99,6 +99,36 @@ class SmoothBallisticMeter(QWidget):
         else:
             draw_bar(1, w - 2, self.cur_l, self.peak_l)
 
+
+class ReductionMeter(QWidget):
+    """Compressor and limiter attenuation, with unity at the top."""
+    FULL_SCALE = 36
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedWidth(7)
+        self.setMinimumHeight(165)
+        self.setAccessibleName("Compressor and limiter gain reduction")
+        self.reduction = None
+        self.setToolTip("Compressor + limiter · no reading")
+
+    def set_reduction(self, value):
+        if self.reduction == value:
+            return
+        self.reduction = value
+        reading = "—" if value is None else ("≥96 dB" if value >= 96 else f"{abs(value):.1f} dB")
+        self.setToolTip(f"Compressor + limiter · {reading} reduction (0–36 dB)")
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#0d0f13"))
+        # Align with the level bars below their peak lights.
+        if self.reduction:
+            height = round((self.height() - 9) * min(1, self.reduction / self.FULL_SCALE))
+            painter.fillRect(1, 8, self.width() - 2, height, QColor("#42baff"))
+
+
 class ChannelStrip(QFrame):
     def __init__(self, title: str, key_id: int, mix_id: int, on_change_cb, stereo: bool = True, is_master: bool = False):
         super().__init__()
@@ -126,6 +156,10 @@ class ChannelStrip(QFrame):
 
         self.meter = SmoothBallisticMeter(stereo=stereo)
         self.fader_row.addWidget(self.meter)
+        self.reduction_meter = None
+        if not is_master and key_id in (3, 4, 6):
+            self.reduction_meter = ReductionMeter()
+            self.fader_row.addWidget(self.reduction_meter)
         layout.addLayout(self.fader_row, 1)
 
         self.mute_btn = QPushButton("Mute")

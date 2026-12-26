@@ -1,4 +1,4 @@
-# Revelator IO 44 Control Panel for Linux
+# Revelator Control
 
 Control the **PreSonus Revelator IO 44** hardware mixer and on-device DSP from Linux. The Python 3 app uses PyQt6 for the interface and PyUSB for device control. Audio stays on the device and in your usual Linux audio stack.
 
@@ -101,12 +101,22 @@ Channel presets leave mixer levels, gain, pan, phantom power, processing bypass,
 
 **Menu → Preset Button Mode** sets both Mic and Headset buttons. With **One Preset**, a press toggles between Button 1 and bypass. Button 2 is greyed out and unavailable for assignment. With **Two Presets** (the factory default), press to switch presets and hold to bypass. The app remembers acknowledged changes and reapplies them with **Apply Last App Settings**. **Load from Device** leaves the hardware mode alone. If the device does not report its mode, the menu shows the last saved setting or the factory default of Two Presets. A note identifies the fallback. If you changed the mode elsewhere, select it again to confirm it on the device.
 
+**Menu → Switch Monitors and Headphones with HW Mute** makes the io44 front-panel Mute button switch outputs while the app is connected. Muting Main Out unmutes headphones, and unmuting Main Out mutes headphones. This option defaults to off and takes effect on the next press.
+
 **Menu → Channel Mute Sync** links subsequent channel mute and unmute clicks across Main Out and both stream mixes. Enabling it leaves existing mutes intact. Master mutes always work independently.
 
 Choose **Menu → Startup** to set what happens on the next launch or USB reconnect.
 
 - **Apply Last App Settings** (default) sends the saved session to the device, including mixer levels and phantom power. Monitor volume, headphone volume and blend follow the hardware.
-- **Load from Device** leaves device settings untouched. The panel reads mic gains, mic button presets and FX bypass, monitor and headphone levels, and blend. Other controls, including mixer faders and routing, show app values that may differ from the hardware. Closing without edits preserves the previous saved session.
+- **Load from Device** leaves device settings untouched. The panel reads mic gains, Line 3/4 trim, Mic 1 phantom power, mic button presets and FX bypass, monitor and headphone levels, and blend. Other controls, including mixer faders and routing, show app values that may differ from the hardware. Closing without edits preserves the previous saved session.
+
+### Live diagnostics
+
+Open **Menu → Diagnostics** while mixing to see input and output settings, processing IDs, preset slots, status flags and USB polling statistics. **Raw JaSt** shows the current status frame with hexadecimal offsets. Opening the window adds no USB traffic. Counters cover status polls since app launch.
+
+**Copy Report** copies the displayed sample including raw bytes. **Save Log** writes the last 600 samples at most, collected twice per second while the window is open. Samples stay in memory until you quit. This log records app observations of device status.
+
+Mic gains, Mic 1 +48 V and Line 3/4 trim follow fresh hardware readings. Line trim spans −12 to +12 dB. Older saved trim values above +12 dB are limited to +12 dB. The blue meter beside each analog input’s volume meter grows downward as the compressor and limiter reduce gain. The top is 0 dB and the bar fills at 36 dB. Hover for the reading. Diagnostics shows **Comp+Lim** alongside **Total GR**, which also includes the noise gate. A closed gate can cause high total reduction during silence.
 
 ### Read-only diagnostic
 

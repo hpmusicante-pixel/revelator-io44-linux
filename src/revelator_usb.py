@@ -1,15 +1,55 @@
 import errno
+import math
+from dataclasses import dataclass
 import os, json, struct, threading, time
 import usb.core, usb.util
+
+
+GAIN_LIMITS = ((0, 60), (0, 30), (-12, 12))
+
+
+@dataclass(frozen=True)
+class LiveStatus:
+    timestamp: float
+    frame: bytes
+    gains: tuple
+    phantom: bool | None
+    reduction: tuple
+    compression: tuple
+
+    @staticmethod
+    def _reduction_db(stages):
+        if not all(0 <= v <= 1 for v in stages):
+            return None
+        return min(96.0, -20 * math.log10(max(1e-6, math.prod(stages))))
+
+    @classmethod
+    def decode(cls, timestamp, frame, values, flags):
+        gains = tuple(v if low <= v <= high else None
+                      for v, (low, high) in zip(values[48:51], GAIN_LIMITS))
+        reduction = []
+        compression = []
+        for start, bypass in ((26, 32), (29, 64), (32, 0)):
+            stages = values[start:start + 3]
+            # Gate attenuation falls as the input gets louder. Keep it in
+            # the diagnostic total, but exclude it from the strip meter.
+            reduction.append(0.0 if flags & bypass else cls._reduction_db(stages))
+            compression.append(0.0 if flags & bypass else cls._reduction_db(stages[1:]))
+        phantom = bool(frame[236]) if frame[236] in (0, 1) else None
+        return cls(timestamp, bytes(frame), gains, phantom, tuple(reduction), tuple(compression))
+
 
 class RevelatorIO44:
     VID, PID, INTF, ALT, EP_OUT, EP_IN = 0x194F, 0x0424, 5, 1, 0x01, 0x81
 
     def __init__(self):
         self.dev = None
+        self.valid_polls = self.empty_polls = self.invalid_polls = self.poll_errors = 0
+        self.last_valid = None
         self.seq = 1
         self.connected = False
         self.output_levels = None
+        self.live_status = None
         self.gain_status = None
         self.hardware_mutes = None
         self.mic1_comp_gain = None
@@ -103,6 +143,7 @@ class RevelatorIO44:
         self.dev = None
         self.connected = False
         self.output_levels = None
+        self.live_status = None
         self.gain_status = None
         self.hardware_mutes = None
         self.mic1_comp_gain = None
@@ -151,7 +192,12 @@ class RevelatorIO44:
 
     def poll_once(self):
         with self.lock:
-            return self._poll_status()
+            try:
+                return self._poll_status()
+            except Exception:
+                self.live_status = self.gain_status = None
+                self.poll_errors += 1
+                raise
 
     def _poll_status(self):
         jast_body = b"PteG" + b"lppA" + struct.pack("<I", 0) + b"tSaJ" + struct.pack("<I", 0xdc) + (b"\x00" * 212)
@@ -189,10 +235,18 @@ class RevelatorIO44:
             }
             if 0.0 <= v[48] <= 60.0:
                 self.live_gain1 = round(v[48], 1)
-            if 0.0 <= v[49] <= 60.0:
+            if 0.0 <= v[49] <= 30.0:
                 self.live_gain2 = round(v[49], 1)
 
+            self.live_status = LiveStatus.decode(self.gain_status[0], resp, v, flags)
+            self.last_valid = self.live_status.timestamp
+            self.valid_polls += 1
             return phones
+        if resp:
+            self.invalid_polls += 1
+        else:
+            self.empty_polls += 1
+        self.live_status = None
         self.gain_status = None
         self.hardware_mutes = None
         self.mic1_comp_gain = None
@@ -247,7 +301,8 @@ class RevelatorIO44:
         self.send_raw_payload(b"PteS" + b"lppA" + struct.pack("<I", 0) + b"iraP" + struct.pack("<IIII", 0x14, mic_idx, 0, 1 if enabled else 0))
 
     def set_mic_gain(self, mic_idx: int, gain_db: float):
-        gain_db = max(0.0, min(60.0, float(gain_db)))
+        low, high = GAIN_LIMITS[mic_idx]
+        gain_db = max(low, min(high, float(gain_db)))
         self.send_raw_payload(b"PteS" + b"lppA" + struct.pack("<I", 0) + b"araP" + struct.pack("<IIIf", 0x14, mic_idx, 3, gain_db))
 
     def set_auto_gain(self, channel, parameter, value):

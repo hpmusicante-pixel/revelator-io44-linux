@@ -16,11 +16,14 @@ from revelator_presets import (SLOTS, read_button, read_slot, slot_label, slot_l
                                assign_button, store_preset, prepare_preset)
 from revelator_autogain import AutoGain
 from revelator_usb import RevelatorIO44
+from revelator_diagnostics import Diagnostics
 from revelator_volume import VolumeService
 from revelator_theme import DARK_STYLE, FAT_CHANNEL_STYLE
 from revelator_widgets import ResetSlider, ChannelStrip, StudioKnob, PhantomLedButton
 from revelator_fatchannel import FatChannelPanel, channel_packets
 from revelator_dsp import build_reverb_payload
+
+APP_NAME = "Revelator Control"
 
 class AutoGainDialog(QDialog):
     def __init__(self, parent, channel):
@@ -154,7 +157,7 @@ class RevelatorMainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Revelator IO 44 — Hardware & DSP Control")
+        self.setWindowTitle(APP_NAME)
         # The AppImage bundles the icon beside this module. Source runs use assets/.
         module_dir = Path(__file__).resolve().parent
         icon = module_dir / "revelator_icon.png"
@@ -222,11 +225,14 @@ class RevelatorMainWindow(QMainWindow):
         self.auto_gain_buttons = {}
         self.calibration = None
         self.hardware_mute_buttons = {}
+        self._last_monitor_mute = None
+        self.diagnostics = None
+        self.read_after = {}
         self.input_controls = {}
         ch_configs = [
             ("Mic 1 (XMAX-L)", 0, 3, 600, 240, True),
             ("Mic 2 (Headset)", 1, 4, 300, 140, False),
-            ("Line In 3/4 (Stereo)", 2, 6, 240, 0, False),
+            ("Line In 3/4 (Stereo)", 2, 6, 120, 0, False),
         ]
         for title, hw_ch, in_id, gmax, gdef, has_48v in ch_configs:
             gb = QGroupBox(title)
@@ -241,9 +247,9 @@ class RevelatorMainWindow(QMainWindow):
             panel.setContentsMargins(0, 0, 0, 0)
             panel.setSpacing(2)
             gk = StudioKnob(
-                "Gain", 0, gmax, gdef,
-                lambda v: f"+{v/10:.1f} dB",
-                lambda v, c=hw_ch: (self._safe(lambda: self.hw.set_mic_gain(c, v/10)), self._schedule_save())
+                "Trim" if hw_ch == 2 else "Gain", -120 if hw_ch == 2 else 0, gmax, gdef,
+                lambda v: f"{v/10:+.1f} dB",
+                lambda v, c=hw_ch: (self._write_input(c, v/10), self._schedule_save())
             )
             rk = StudioKnob(
                 "Reverb", -960, 60, -960,
@@ -261,7 +267,7 @@ class RevelatorMainWindow(QMainWindow):
                 panel.addWidget(knob, alignment=Qt.AlignmentFlag.AlignHCenter)
             if has_48v:
                 self.b48_1 = PhantomLedButton("+48V")
-                self.b48_1.toggled.connect(lambda v: (self._safe(lambda: self.hw.set_phantom_48v(0, v)), self._schedule_save()))
+                self.b48_1.toggled.connect(lambda v: (self._write_input("48V", v), self._schedule_save()))
                 panel.addWidget(self.b48_1, alignment=Qt.AlignmentFlag.AlignHCenter)
             panel.addStretch()
 
@@ -406,7 +412,12 @@ class RevelatorMainWindow(QMainWindow):
         self.mute_sync.setCheckable(True)
         self.mute_sync.setChecked(self.preferences.value("mute_sync", False, type=bool))
         self.mute_sync.toggled.connect(lambda enabled: self.preferences.setValue("mute_sync", enabled))
+        self.output_toggle = menu.addAction("Switch Monitors and Headphones with HW Mute")
+        self.output_toggle.setCheckable(True)
+        self.output_toggle.setChecked(self.preferences.value("output_toggle", False, type=bool))
+        self.output_toggle.toggled.connect(lambda enabled: self.preferences.setValue("output_toggle", enabled))
         menu.addSeparator()
+        menu.addAction("Diagnostics…", self._show_diagnostics)
         menu.addAction("Reconnect USB", lambda: self._connect_device())
         menu.addSeparator()
         self.reset_action = menu.addAction("Factory Reset…", self._factory_reset)
@@ -723,6 +734,7 @@ class RevelatorMainWindow(QMainWindow):
         self._schedule_save()
 
     def _connect_device(self, initial: bool = False):
+        self._last_monitor_mute = None
         if not initial and self._save_timer.isActive():
             self._save_timer.stop()
             self._save_last_state()
@@ -840,6 +852,45 @@ class RevelatorMainWindow(QMainWindow):
         self.hardware_mute_buttons[target] = button
         return button
 
+    def _show_diagnostics(self):
+        if self.diagnostics is None:
+            self.diagnostics = Diagnostics(self)
+        self.diagnostics.showNormal()
+        self.diagnostics.raise_()
+        self.diagnostics.activateWindow()
+
+    def _write_input(self, key, value):
+        if key == "48V":
+            self._safe(lambda: self.hw.set_phantom_48v(0, value))
+        else:
+            self._safe(lambda: self.hw.set_mic_gain(key, value))
+        # Ignore packets sampled before the write or while the control settles.
+        self.read_after[key] = time.monotonic() + (0.5 if key == "48V" else 0.15)
+
+    def _sync_inputs(self):
+        live = self.hw.live_status if self.hw.connected else None
+        if live and time.monotonic() - live.timestamp > 1:
+            live = None
+        for i, cid in enumerate((3, 4, 6)):
+            value = live.compression[i] if live else None
+            if live and not self.fat_btns[i].isChecked():
+                value = 0.0
+            for _, bus in self.BUSES:
+                self.strips[cid, bus].reduction_meter.set_reduction(value)
+        if live:
+            flags = struct.unpack_from("<I", live.frame, 204)[0]
+            for i, gain in enumerate(live.gains):
+                knob = self.gain_knobs[i]
+                if gain is None or knob.isDragging() or live.timestamp <= self.read_after.get(i, 0):
+                    continue
+                if flags & (0x2000, 0x4000, 0)[i] or (self.calibration and self.calibration.session.channel == i):
+                    continue
+                if knob.value() != round(gain * 10):
+                    knob.setValue(round(gain * 10), emit=False)
+            if live.phantom is not None and live.timestamp > self.read_after.get("48V", 0):
+                with QSignalBlocker(self.b48_1):
+                    self.b48_1.setChecked(live.phantom)
+
     def _update_meters(self):
         status = self.hw.gain_status if self.hw.connected else None
         idle = status is not None and not any(status[1]) and not self.scan_timer.isActive()
@@ -847,6 +898,14 @@ class RevelatorMainWindow(QMainWindow):
         for button in self.auto_gain_buttons.values():
             button.setEnabled(idle)
         mutes = self.hw.hardware_mutes if self.hw.connected else None
+        previous = self._last_monitor_mute
+        self._last_monitor_mute = mutes["monitor"] if mutes is not None else None
+        # React once per front-panel change, leaving manual headphone overrides alone.
+        if (self.output_toggle.isChecked() and previous is not None and mutes is not None
+                and previous != mutes["monitor"] and mutes["phones"] == mutes["monitor"]):
+            desired = not mutes["monitor"]
+            self._safe(lambda: self.hw.set_phones_mute(desired))
+            mutes = self.hw.hardware_mutes
         for target, button in self.hardware_mute_buttons.items():
             button.setEnabled(mutes is not None)
             button.setChecked(mutes is not None and mutes[target])
@@ -859,6 +918,7 @@ class RevelatorMainWindow(QMainWindow):
             self._refresh_presets()
         self._sync_mic_presets()
         channel = self.fc_panel.cur_ch
+        self._sync_inputs()
         self.fc_panel.set_fx_enabled(self.fat_btns[channel].isChecked())
         levels = self.hw.output_levels if self.hw.connected else None
         for index, knob in enumerate(self.output_controls):
@@ -908,7 +968,7 @@ class RevelatorMainWindow(QMainWindow):
             c = int(c_s)
             if c in self.gain_knobs:
                 self.gain_knobs[c].setValue(int(round(float(db) * 10)), emit=False)
-                self._safe(lambda ch=c, g=float(db): self.hw.set_mic_gain(ch, g))
+                self._write_input(c, self.gain_knobs[c].value() / 10)
 
         pans = st.get("pans", {"0": st.get("pan1", 50), "1": st.get("pan2", 50), "2": 50})
         for c_s, pv in pans.items():
@@ -928,7 +988,7 @@ class RevelatorMainWindow(QMainWindow):
         if "p48_1" in st:
             with QSignalBlocker(self.b48_1):
                 self.b48_1.setChecked(bool(st["p48_1"]))
-            self._safe(lambda: self.hw.set_phantom_48v(0, self.b48_1.isChecked()))
+            self._write_input("48V", self.b48_1.isChecked())
         ph_src = int(st.get("ph_src", 0))
         rb = self.ph_radios.get(ph_src)
         if rb:
@@ -1012,7 +1072,7 @@ class RevelatorMainWindow(QMainWindow):
         layout = QVBoxLayout(dialog)
         status = QLabel("Reading channel presets")
         listing = QListWidget()
-        export = QPushButton("Export Selected Channel to JSON")
+        export = QPushButton("Export")
         export.setEnabled(False)
         layout.addWidget(status)
         layout.addWidget(listing)
@@ -1348,6 +1408,7 @@ if __name__ == "__main__":
         _configure_kde_theme()
     QApplication.setDesktopFileName("revelator-control")
     app = QApplication(sys.argv)
+    app.setApplicationDisplayName(APP_NAME)
     w = RevelatorMainWindow()
     volume_service = VolumeService(w.hw)
     volume_service.register()

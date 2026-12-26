@@ -45,7 +45,7 @@ cp udev/99-presonus-revelator.rules "$appdir/"
 cat > "$appdir/revelator-control.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
-Name=Revelator Control (IO 44)
+Name=Revelator Control
 Exec=revelator-control
 Icon=revelator-control
 Categories=AudioVideo;Audio;Mixer;

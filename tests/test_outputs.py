@@ -11,6 +11,38 @@ from revelator_gui import QApplication, RevelatorMainWindow
 
 
 class OutputTest(unittest.TestCase):
+    def test_front_panel_output_toggle(self):
+        app = QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as home, patch.dict(os.environ, HOME=home), \
+                patch.object(RevelatorMainWindow, "_connect_device"):
+            window = RevelatorMainWindow()
+            hw = window.hw
+            hw.connected = True
+
+            def refresh(monitor, phones):
+                hw.hardware_mutes = dict.fromkeys(window.hardware_mute_buttons, False)
+                hw.hardware_mutes.update(monitor=monitor, phones=phones)
+                window._update_meters()
+
+            with patch.object(hw, "set_phones_mute") as mute:
+                refresh(True, False)
+                refresh(False, False)
+                window.output_toggle.trigger()
+                refresh(False, False)
+                mute.assert_not_called()
+                refresh(True, True)
+                refresh(True, True)
+                refresh(False, False)
+                self.assertEqual(mute.call_args_list, [call(False), call(True)])
+                refresh(True, False)
+                hw.hardware_mutes = None
+                window._update_meters()
+                refresh(False, False)
+                window.output_toggle.trigger()
+                refresh(True, True)
+                self.assertEqual(mute.call_count, 2)
+            window.close()
+
     def test_hardware_mutes(self):
         app = QApplication.instance() or QApplication([])
         with TemporaryDirectory() as home, patch.dict(os.environ, HOME=home), \

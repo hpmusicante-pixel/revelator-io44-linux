@@ -4,7 +4,7 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDoubleSpinBox
-from revelator_widgets import SmoothBallisticMeter
+from revelator_widgets import ReductionMeter, SmoothBallisticMeter
 
 
 class MeterTest(unittest.TestCase):
@@ -27,6 +27,16 @@ class MeterTest(unittest.TestCase):
                 self.assertEqual(light_color(), "#ff3939")
                 QTest.qWait(100)
                 self.assertEqual(light_color(), "#0d0f13")
+
+    def test_reduction_grows_down_from_top(self):
+        app = QApplication.instance() or QApplication([])
+        meter = ReductionMeter()
+        meter.resize(7, 165)
+        for value, height in ((0, 0), (9, 39), (18, 78), (36, 156), (96, 156), (None, 0)):
+            meter.set_reduction(value)
+            image = meter.grab().toImage()
+            blue = [y for y in range(165) if image.pixelColor(3, y).name() == "#42baff"]
+            self.assertEqual(blue, list(range(8, 8 + height)))
 
     def test_compressor_transfer(self):
         from revelator_widgets import compressor_output

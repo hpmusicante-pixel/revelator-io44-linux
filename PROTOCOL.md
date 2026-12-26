@@ -1,4 +1,4 @@
-# How the io44 control panel talks to the device
+# How Revelator Control talks to the io44
 
 The panel sends settings to the io44 and reads status over USB. It never processes audio samples. For example, dragging a fader changes a send level in the hardware mixer. The meter beside it comes from a separate status request.
 
@@ -61,10 +61,19 @@ Mix IDs are 0 for Main Out, 1 for Stream Mix A and 2 for Stream Mix B. The heads
 | Location | Interpretation |
 | --- | --- |
 | Floats 0–19 | Input and output meter pairs |
-| Float 27 | Estimated Mic 1 compressor gain, provisionally treated as linear |
+| Floats 26–34 | Three linear gain factors per input, grouped by Mic 1, Headset and Line 3/4 |
+| Bytes 188–195 | Two little-endian uint32 processing IDs |
 | Bytes 196–207 | Three unsigned 32-bit integers for Mic slot, Headset slot and mute/bypass flags |
 | Floats 45–47 | Headphones, monitor and mic/playback blend |
 | Floats 48–49 | Mic and headset gain readings |
+| Float 50 | Signed Line 3/4 trim, −12 to +12 dB, also written via application float parameter 3 on channel 2 |
+| Byte 236 | Mic 1 phantom power (0 off, 1 on) |
+
+**Gain reduction.** Universal Control multiplies the three linear factors per strip. The panel displays −20 log10 of their product, capped at 96 dB. Mic bypass flags 0x20 and 0x40 force zero reduction. The strip meters use the last two factors of each triplet for compression and limiting. The first factor appears to be the gate based on quiet input readings and the firmware processing order. Isolated hardware tests of the individual stages are still pending.
+
+**Processing IDs.** The observed pair was (3, 4). The bundled firmware handles application integer parameter 12 by updating one selector and setting the other to its complement, then invoking preset selection. This suggests a paired swap (4, 3). Arbitrary assignments to Line or USB inputs were not evident. Diagnostics only displays these IDs. Swapping remains untested.
+
+**Diagnostics.** Three read-only requests for application memory type `Diag` at index 0 returned flags 2 with no payload on the tested device. The diagnostics window samples the normal status stream instead.
 
 **Hardware mutes.** The flag word at byte 204 uses masks 0x02 for Monitor, 0x04 for Headphones, 0x08 for Mic 1, 0x10 for Headset mic and 0x8000 for Line 3/4. Set bits mean muted. Application integer parameter 6 on channel 0 controls headphones. Parameter 7 on channels 0, 1 and 2 controls the three analog inputs respectively. Write 1 to mute or 0 to unmute. The app checks both acknowledgement and status. All four writes were verified by status readback on an io44. The bundled firmware’s application integer handler has no corresponding Main Out mute write. Monitor mute is displayed from status only.
 
