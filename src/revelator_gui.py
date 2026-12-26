@@ -5,7 +5,7 @@ from pathlib import Path
 from revelator_library import ChannelLibrary, CHANNELS, validate, write_json
 import sys, os, json, struct
 from PyQt6.QtWidgets import (
-    QProgressBar, QDialogButtonBox, QFormLayout, QLineEdit, QMenu,
+    QGridLayout, QProgressBar, QDialogButtonBox, QFormLayout, QLineEdit, QMenu,
     QDialog, QFileDialog, QListWidget, QMessageBox, QSplitter, QScrollArea,
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QTabWidget, QGroupBox, QComboBox, QInputDialog, QFrame, QRadioButton, QButtonGroup
@@ -102,6 +102,46 @@ class AutoGainDialog(QDialog):
                 self.error = f"Check input gain. Could not confirm restoration to {self.session.original:.1f} dB. {exc}"
             self.session.started = None
         super().reject()
+
+
+class RoutingDialog(QDialog):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Routing matrix")
+        self.setMinimumWidth(480)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Choose which sources feed each mix. Faders and mutes stay in place."))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(6)
+        layout.addLayout(grid)
+        self.cells = {}
+        for column, (mix, bus) in enumerate(parent.BUSES, 1):
+            grid.addWidget(QLabel(mix.split(" (")[0]), 0, column, Qt.AlignmentFlag.AlignCenter)
+            for row, (source, cid, _) in enumerate(parent.CHANNELS, 1):
+                if column == 1:
+                    grid.addWidget(QLabel(source), row, 0)
+                cell = QPushButton("Excluded")
+                cell.setCheckable(True)
+                cell.setAccessibleName(f"{source} to {mix}")
+                cell.toggled.connect(lambda on, b=cell: b.setText("Routed" if on else "Excluded"))
+                cell.setChecked((cid, bus) not in parent.excluded_routes)
+                cell.setStyleSheet("QPushButton:checked { background: #1864ab; border-color: #428fd5; color: white; }")
+                grid.addWidget(cell, row, column)
+                self.cells[cid, bus] = cell
+        note = QLabel("Exclusions affect direct sends only. Reverb follows the Reverb Return row.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        if parent._device_session:
+            warning = QLabel("Device routing cannot be read. Applying also sends all saved exclusions.")
+            warning.setWordWrap(True)
+            layout.addWidget(warning)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        apply = buttons.addButton("Apply routing", QDialogButtonBox.ButtonRole.AcceptRole)
+        apply.setEnabled(parent.hw.connected)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
 
 
 class RevelatorMainWindow(QMainWindow):
@@ -372,7 +412,11 @@ class RevelatorMainWindow(QMainWindow):
         column.addWidget(self.menu_button, alignment=Qt.AlignmentFlag.AlignLeft)
         self.sidebar_split.addWidget(sidebar_panel)
 
+        self.excluded_routes = set()
         self.tabs = QTabWidget()
+        self.routing_button = QPushButton("Routing…")
+        self.routing_button.clicked.connect(self._edit_routing)
+        self.tabs.setCornerWidget(self.routing_button)
         for bname, bid in self.BUSES:
             tab = QWidget(); tl = QHBoxLayout(tab)
             for cname, cid, is_st in self.CHANNELS:
@@ -517,7 +561,59 @@ class RevelatorMainWindow(QMainWindow):
         self._safe(lambda: self.hw.send_raw_payload(build_reverb_payload(True, 1, dec, pre, 175.0)))
         self._schedule_save()
 
+    def _edit_routing(self):
+        dialog = RoutingDialog(self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            excluded = {key for key, cell in dialog.cells.items() if not cell.isChecked()}
+            try:
+                self._apply_routing(excluded)
+            except (OSError, RuntimeError) as exc:
+                QMessageBox.warning(self, "Routing incomplete", f"{exc}\nCheck the mix before continuing. "
+                                    "Only acknowledged changes are shown.")
+        dialog.deleteLater()
+
+    def _apply_routing(self, excluded):
+        # Silence removed paths before opening new ones. Load from Device
+        # skips startup writes, so explicitly reapply saved exclusions too.
+        previous = self.excluded_routes
+        silence = excluded if self._device_session else excluded - previous
+        applied = previous.copy()
+        try:
+            for cid, bid in sorted(silence) + sorted(previous - excluded):
+                off = (cid, bid) in excluded
+                level = -96.0 if off else self._strip_level(bid, cid)
+                if level is None:
+                    raise RuntimeError("Waiting for the monitor blend. Try again shortly.")
+                if not self.hw.set_mixer_send(bid, cid, level):
+                    raise RuntimeError("No mixer acknowledgement from the io44.")
+                if off:
+                    applied.add((cid, bid))
+                else:
+                    applied.discard((cid, bid))
+        finally:
+            if applied != previous:
+                self._show_routing(applied)
+                self._schedule_save()
+
+    def _show_routing(self, excluded):
+        self.excluded_routes = excluded
+        names = {cid: name for name, cid, _ in self.CHANNELS}
+        for (cid, bid), strip in self.strips.items():
+            off = (cid, bid) in excluded
+            strip.title_label.setText(("× " if off else "") + names[cid])
+            strip.title_label.setToolTip("Excluded from this mix. Open Routing to include it." if off else "")
+        self.routing_button.setText(f"Routing ({len(excluded)} off)…" if excluded else "Routing…")
+
+    def _restore_routing(self, state):
+        saved = state.get("excluded_routes", [])
+        self._show_routing({(c, b) for c, b in self.strips if f"{c}:{b}" in saved})
+
     def _send_strip(self, mix_id, input_id):
+        db = -96.0 if (input_id, mix_id) in self.excluded_routes else self._strip_level(mix_id, input_id)
+        if db is not None:
+            self._safe(lambda: self.hw.set_mixer_send(mix_id, input_id, db))
+
+    def _strip_level(self, mix_id, input_id):
         # Wait for the device blend before restoring these two sends.
         if mix_id == 0 and input_id in (0, 3) and self._blend_percent is None:
             return
@@ -535,7 +631,7 @@ class RevelatorMainWindow(QMainWindow):
                 db = -96.0
             elif attenuation > 0:
                 db += 20 * math.log10(1 - attenuation / 100)
-        self._safe(lambda: self.hw.set_mixer_send(mix_id, input_id, max(-96, min(10, db))))
+        return max(-96, min(10, db))
 
     def _sync_blend(self, percent):
         if not self.hw.connected or percent == self._blend_percent:
@@ -586,10 +682,14 @@ class RevelatorMainWindow(QMainWindow):
             if restore and saved_mode and saved_mode != current:
                 self._set_button_mode(saved_mode)
             self._read_button_presets()
-            if restore and os.path.exists(self.last_state_path):
+            state = None
+            if os.path.exists(self.last_state_path):
                 with open(self.last_state_path) as saved:
-                    self._apply_state_dict(json.load(saved))
+                    state = json.load(saved)
+            if restore and state is not None:
+                self._apply_state_dict(state)
             else:
+                self._restore_routing(state or {})
                 self.gain_knobs[0].setValue(int(round(self.hw.live_gain1 * 10)))
                 self.gain_knobs[1].setValue(int(round(self.hw.live_gain2 * 10)))
 
@@ -719,6 +819,7 @@ class RevelatorMainWindow(QMainWindow):
             "p48_1": self.b48_1.isChecked(),
             "ph_src": self.ph_src_group.checkedId(), "reverb_dsp": {"decay": self.rev_ctrl["decay"][0].value(), "predelay": self.rev_ctrl["predelay"][0].value()},
             "rev_sends": {str(i): k.value() / 10.0 for i, k in self.rev_knobs.items()},
+            "excluded_routes": sorted(f"{c}:{b}" for c, b in self.excluded_routes),
             "mixer": {f"{c}:{b}": st.slider.value() / 10.0 for (c, b), st in self.strips.items()},
             "mutes": {f"{c}:{b}": st.mute_btn.isChecked() for (c, b), st in self.strips.items()},
             "masters": {str(b): mst.slider.value() / 10.0 for b, mst in self.masters.items()},
@@ -732,6 +833,7 @@ class RevelatorMainWindow(QMainWindow):
         }
 
     def _apply_state_dict(self, st: dict):
+        self._restore_routing(st)
         gains = st.get("gains", {"0": st.get("m1", 24.0), "1": st.get("m2", 18.0), "2": st.get("line_trim", 0.0)})
         for c_s, db in gains.items():
             c = int(c_s)

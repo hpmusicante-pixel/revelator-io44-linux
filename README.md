@@ -48,6 +48,16 @@ Each of the three mixes has its own faders, mutes and master level. Choose **Mai
 * **Compressor graph** plots input (horizontal) against estimated steady-state output (vertical) in dB. The dashed diagonal shows unity and the amber line marks threshold. Attack and release affect timing, so they leave the curve unchanged.
 * **Gate + Compressor + Limiter** previews the steady-state response in that order. Vertical amber lines mark the gate and compressor thresholds relative to the original input. The horizontal amber line shows the limiter threshold, modeled as a hard output ceiling. Bypassed stages are skipped. The preview excludes EQ, filters, sidechain effects and timing.
 
+### Routing matrix
+
+Click **Routing…** beside the mixer tabs to see all seven sources across Main Out, Stream Mix A and Stream Mix B. Click a cell to switch between **Routed** and **Excluded**, then click **Apply routing**. Cancel discards the edits. Existing sessions start with every route enabled.
+
+An **×** beside a strip name marks an excluded send. Its fader and mute remain editable. Unmuting, including through Channel Mute Sync, leaves that send at −96 dB. Routing it again uses the current fader, mute, master and blend settings. Input meters still show the source signal.
+
+For example, if a call plays through Virtual A and uses Stream Mix A as its microphone, exclude Virtual A from Stream Mix A to keep the caller’s voice out of the return feed. Leave Virtual A routed to Main Out to hear the caller.
+
+Exclusions affect direct sends only. A microphone can still be heard through **Reverb Return**. Check that row separately. Routing changes affect live audio and are saved with the mixer session. **Load from Device** displays the app’s saved exclusions without sending them at startup. Click **Apply routing** to enforce them on the device.
+
 ## Auto Gain
 
 Choose **Auto Gain…** next to the Mic 1 or Headset preset. Turn monitoring down first. The io44 changes preamp gain live, and a quiet signal can lead to high gain. The selected input starts at 0 dB. Speak or play at your usual loudest level for about five seconds after pressing **Start**.

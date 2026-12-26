@@ -333,13 +333,17 @@ class RevelatorIO44:
         db = max(-96.0, min(10.0, float(db)))
         # The Line 3/4 strip controls two separate hardware sends.
         targets = (6, 7) if input_id == 6 else (input_id,)
+        acknowledged = True
         for tid in targets:
             payload = bytearray(508)
             payload[0:4] = b"PteS"; payload[4:8] = b"\x64\x00\x00\x00"
             payload[8:12] = struct.pack("<I", mix_id); payload[12:16] = b"mrpm"
             payload[20:28] = struct.pack("<II", 0, tid); payload[28:32] = struct.pack("<f", db)
             payload[504:508] = struct.pack("<I", 1)
-            self.send_raw_payload(bytes(payload))
+            reply = self.send_raw_payload(bytes(payload))
+            if len(reply) != 8 or reply[:4] != b"\x08\x00\x01\x81":
+                acknowledged = False
+        return acknowledged
 
     def set_voice_fx(self, fx_id: int):
         fx_id = max(0, min(5, int(fx_id)))

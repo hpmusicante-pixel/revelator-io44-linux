@@ -35,6 +35,8 @@ For example, the poller sends `GetP → Appl → 0 → JaSt`. In a capture, look
 
 **Example — moving Mic 1 on Main Out.** The [GUI](src/revelator_gui.py) adds the strip and master levels in dB. With a −6 dB strip, a −3 dB master and the blend centered, the send is −9 dB. Muting either control sets the send to −96 dB. The USB layer writes an `mprm` block for mix 0, input 3. Moving the master recalculates the sends on that mix.
 
+**Routing matrix.** The app stores excluded sends as `input:mix` strings in `excluded_routes` in the session file. It uses the same −96 dB mixer send as mute, independently of the stored fader and mute state. There is no separate hardware assignment command or assignment readback. When applying the matrix, the app sends exclusions before restored routes and checks the acknowledgements, including both Line 3/4 sends. An interrupted stereo write can leave one side changed. Check the mix before resuming audio.
+
 IDs depend on the command. A DSP channel number and a mixer input number can refer to different sources.
 
 | Source | Fat Channel ID | Mixer input ID |
