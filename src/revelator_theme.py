@@ -73,6 +73,3 @@ FAT_CHANNEL_STYLE = """
             QGroupBox QLabel { background: transparent; }
             QGroupBox:disabled { color: #798797; }
         """.replace("@icons", str(_icons))
-REDUCTION_STYLE = (
-            "QProgressBar { background: #20252b; color: white; border-radius: 3px; }"
-            "QProgressBar::chunk { background: #985611; border-radius: 3px; }")

@@ -79,7 +79,7 @@ class LayoutTest(unittest.TestCase):
                 for graph in (window.fc_panel.graph, window.fc_panel.gate_graph):
                     self.assertEqual(graph.dark_theme, not expected)
                     self.assertEqual(graph.parentWidget().title(), "Response")
-                for widget in (window.fc_panel, window.fc_panel.reduction, window.masters[0]):
+                for widget in (window.fc_panel, window.masters[0]):
                     self.assertEqual(bool(widget.styleSheet()), not expected)
                 window.hide()
                 window.deleteLater()

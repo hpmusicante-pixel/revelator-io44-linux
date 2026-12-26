@@ -366,6 +366,10 @@ def gate_output(level, attenuation, expander, threshold):
 
 
 class DynamicsGraph(QWidget):
+    input_span = 48
+    output_min, output_max = -48, 0
+    tick = 12
+
     def __init__(self):
         super().__init__()
         self.dark_theme = False
@@ -391,6 +395,13 @@ class DynamicsGraph(QWidget):
             self.fx_enabled = enabled
             self.update()
 
+    def thresholds(self, params):
+        return (params[2],)
+
+    def draw_thresholds(self, painter, point, params):
+        for threshold in self.thresholds(params):
+            painter.drawLine(point(threshold, self.output_min), point(threshold, self.output_max))
+
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -412,7 +423,7 @@ class DynamicsGraph(QWidget):
         fm = p.fontMetrics()
         line = fm.height()
         w, h = self.width(), self.height()
-        left = fm.horizontalAdvance("-192") + 7
+        left = fm.horizontalAdvance(str(self.output_min)) + 7
         box = QRectF(left, line + 7, w - left - 10, h - 3 * line - 13)
         params = self.params if self.fx_enabled else None
 
@@ -445,9 +456,8 @@ class DynamicsGraph(QWidget):
         p.setPen(QPen(muted, 1, Qt.PenStyle.DashLine))
         p.drawLine(point(-self.input_span, -self.input_span), point(0, 0))
         if params:
-            threshold = params[2]
             p.setPen(QPen(amber, 1, Qt.PenStyle.DashLine))
-            p.drawLine(point(threshold, self.output_min), point(threshold, self.output_max))
+            self.draw_thresholds(p, point, params)
 
         def curve(db):
             return point(db, self.output(db, *params) if params else db)
@@ -460,9 +470,6 @@ class DynamicsGraph(QWidget):
 class CompressorGraph(DynamicsGraph):
     name = "Compressor"
     output = staticmethod(compressor_output)
-    input_span = 60
-    output_min, output_max = -60, 12
-    tick = 12
 
     def curve_path(self, curve, point, params):
         path = QPainterPath(curve(-self.input_span))
@@ -474,9 +481,6 @@ class CompressorGraph(DynamicsGraph):
 class GateGraph(DynamicsGraph):
     name = "Gate"
     output = staticmethod(gate_output)
-    input_span = 96
-    output_min, output_max = -96, 0
-    tick = 24
 
     def __init__(self):
         super().__init__()
@@ -484,7 +488,7 @@ class GateGraph(DynamicsGraph):
 
     def curve_path(self, curve, point, params):
         path = QPainterPath(curve(-self.input_span))
-        if params:
+        if params and params[2] >= -self.input_span:
             attenuation, expander, threshold = params
             if expander:
                 bend = max(-self.input_span, threshold + attenuation)
@@ -493,4 +497,58 @@ class GateGraph(DynamicsGraph):
                 path.lineTo(point(threshold, threshold + attenuation))
             path.lineTo(curve(threshold))
         path.lineTo(curve(0))
+        return path
+
+
+class CombinedGraph(DynamicsGraph):
+    name = "Gate + Compressor + Limiter"
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumWidth(340)
+        self.setToolTip(
+            "Steady-state gate → compressor → limiter estimate. Expander assumes 2:1.\n"
+            "Vertical lines mark input thresholds. The horizontal line shows the limiter ceiling.\n"
+            "Excludes timing, filters, EQ and sidechain effects."
+        )
+
+    @staticmethod
+    def output(level, gate, comp, ceiling):
+        if gate:
+            level = gate_output(level, *gate)
+        if comp:
+            level = compressor_output(level, *comp)
+        return min(level, ceiling) if ceiling is not None else level
+
+    def draw_thresholds(self, painter, point, params):
+        super().draw_thresholds(painter, point, params)
+        ceiling = params[2]
+        if ceiling is not None:
+            painter.drawLine(point(-self.input_span, ceiling), point(0, ceiling))
+
+    def thresholds(self, params):
+        gate, comp, _ = params
+        if gate:
+            yield gate[2]
+        if comp:
+            level = comp[2]
+            if gate and level < gate[2]:
+                # Invert the gate below threshold, including the range cap.
+                attenuation, expander, threshold = gate
+                level = min(level - attenuation,
+                            (level + threshold) / 2 if expander else threshold)
+            if not gate or level != gate[2]:
+                yield level
+
+    def curve_path(self, curve, point, params):
+        gate, comp, ceiling = params or (None, None, None)
+        levels = {i / 4 for i in range(-4 * self.input_span, 1)}
+        if gate and gate[2] >= -self.input_span:
+            levels.add(gate[2])
+        path = QPainterPath(curve(-self.input_span))
+        for level in sorted(levels):
+            if gate and not gate[1] and level == gate[2]:
+                # Draw the hard gate jump at exactly the threshold.
+                path.lineTo(point(level, self.output(level + gate[0], None, comp, ceiling)))
+            path.lineTo(curve(level))
         return path

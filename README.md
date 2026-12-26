@@ -42,9 +42,10 @@ Each of the three mixes has its own faders, mutes and master level. Choose **Mai
 
 * **Shared input controls** apply across mixes. Mic 1, Headset and stereo Line In 3/4 have gain, pan, reverb send and Fat Channel bypass. Mic 1 also has +48 V phantom power. The wheel adjusts gain and reverb in 0.1 dB steps. Double-click to restore the control's default, such as center for pan or off for reverb send.
 * **Monitor**, **Headphones** and **Mic ↔ Playback** follow the device and are excluded from session recall. Select **Main Out** as the headset source to hear the blend. At center, Mic 1 and Playback use their fader levels. Turning toward −100% attenuates Playback and turning toward +100% attenuates Mic 1. The app adjusts only those two Main Out sends. Keep it running to follow front-panel changes.
-* **Meters** show input, return and output levels with peak hold. The Mic 1 compressor meter estimates up to 30 dB of gain reduction from device status. Its calibration is provisional.
+* **Meters** show input, return and output levels with peak hold.
 * **Noise gate graph** shows how far Range lowers signals below the amber threshold. Expander mode previews a gradual 2:1 slope capped by Range. The ratio is illustrative.
 * **Compressor graph** plots input (horizontal) against estimated steady-state output (vertical) in dB. The dashed diagonal shows unity and the amber line marks threshold. Attack and release affect timing, so they leave the curve unchanged.
+* **Gate + Compressor + Limiter** previews the steady-state response in that order. Vertical amber lines mark the gate and compressor thresholds relative to the original input. The horizontal amber line shows the limiter threshold, modeled as a hard output ceiling. Bypassed stages are skipped. The preview excludes EQ, filters, sidechain effects and timing.
 
 ## Fat Channel and reverb
 

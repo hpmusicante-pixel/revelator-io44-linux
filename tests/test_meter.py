@@ -3,7 +3,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QDoubleSpinBox
 from revelator_widgets import SmoothBallisticMeter
 
 
@@ -77,4 +77,36 @@ class MeterTest(unittest.TestCase):
         self.assertNotEqual(graph.grab().toImage(), active)
         panel.channel_tabs.setCurrentIndex(1)
         self.assertTrue(graph.fx_enabled)
+        self.assertIsNone(graph.params)
+
+    def test_combined_response_and_bypass(self):
+        from revelator_fatchannel import FatChannelPanel
+
+        app = QApplication.instance() or QApplication([])
+        panel = FatChannelPanel(lambda *args: None, lambda: None)
+        graph = panel.combined_graph
+        panel.btn_gate.setChecked(True)
+        panel.s_gate_th[0].setValue(-20)
+        panel.s_cp_th[0].setValue(-30)
+        panel.s_cp_rat[1].setValue(4)
+        # Expansion takes -24 to -28, then 4:1 compression takes it to -29.5.
+        self.assertAlmostEqual(graph.output(-24, *graph.params), -29.5)
+        self.assertEqual(list(graph.thresholds(graph.params)), [-20, -25])
+        active = graph.grab().toImage()
+        panel.set_fx_enabled(False)
+        self.assertNotEqual(graph.grab().toImage(), active)
+        panel.set_fx_enabled(True)
+        panel.btn_gate.setChecked(False)
+        self.assertAlmostEqual(graph.output(-24, *graph.params), -28.5)
+        panel.btn_lim.setChecked(True)
+        threshold = panel.findChild(QDoubleSpinBox, "limit.threshold")
+        threshold.setValue(-24)
+        self.assertEqual(graph.output(0, *graph.params), -24)
+        self.assertAlmostEqual(graph.output(-24, *graph.params), -28.5)
+        panel.btn_comp.setChecked(False)
+        threshold.setValue(-6.5)
+        self.assertEqual(graph.output(-3, *graph.params), -6.5)
+        threshold.setValue(0)
+        self.assertEqual(graph.output(-3, *graph.params), -3)
+        panel.btn_lim.setChecked(False)
         self.assertIsNone(graph.params)

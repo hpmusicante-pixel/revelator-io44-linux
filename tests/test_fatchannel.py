@@ -85,22 +85,6 @@ class FatChannelTest(unittest.TestCase):
         selector.setCurrentText("FET")
         self.assertEqual(panel.presets[0]["comp"]["input"], -20)
 
-    def test_mic_reduction(self):
-        panel = self.panel
-        panel.update_reduction(0.5)
-        self.assertEqual(panel.reduction.value(), 60)
-        panel.update_reduction(0)
-        self.assertEqual(panel.reduction.value(), 300)
-        panel.update_reduction(1)
-        self.assertEqual(panel.reduction.value(), 0)
-        panel.update_reduction(0.5, False)
-        self.assertIn("bypass", panel.reduction.format())
-        panel.update_reduction(None)
-        self.assertNotIn("dB", panel.reduction.format())
-        panel.channel_tabs.setCurrentIndex(1)
-        self.assertTrue(panel.reduction.isHidden())
-        self.assertFalse(self.sent)
-
     def test_zero_attack(self):
         from revelator_dsp import build_compressor
         from revelator_presets import prepare_preset, decode_preset

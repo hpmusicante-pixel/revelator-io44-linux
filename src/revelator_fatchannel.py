@@ -1,12 +1,11 @@
 import copy
-import math
 from revelator_library import from_legacy, validate
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTabWidget, QDoubleSpinBox, QGridLayout, QGroupBox,
-    QLabel, QPushButton, QScrollArea, QProgressBar, QComboBox
+    QLabel, QPushButton, QScrollArea, QComboBox
 )
 from PyQt6.QtCore import Qt, QSignalBlocker, pyqtSignal
-from revelator_widgets import CompressorGraph, GateGraph, ResetSlider
+from revelator_widgets import CombinedGraph, CompressorGraph, GateGraph, ResetSlider
 from revelator_dsp import (
     eq_model, model_eq_bands, build_processor_order, EQ_FREQUENCIES,
     build_hpf_packets, build_eq_band_packets,
@@ -322,10 +321,8 @@ class FatChannelPanel(QWidget):
                 doc["filter"]["hpf"] = self.hpf_memory[ch] if self.btn_hpf.isChecked() else 0
             else:
                 doc.setdefault(section, {})[field] = int(value) if isinstance(value, bool) else value / factor
-            if section == "comp":
-                self._refresh_curve()
-            elif section == "gate":
-                self._refresh_gate_curve()
+            if section in ("gate", "comp", "limit"):
+                self._refresh_curves()
             self._push_group(ch, group, band)
             self._mark_local_edit()
 
@@ -394,13 +391,6 @@ class FatChannelPanel(QWidget):
         self._card(page, "Sidechain", "comp", "compressor")
         self._sidechain()
 
-        self.reduction = QProgressBar()
-        self.reduction.setRange(0, 300)
-        self.reduction.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.reduction.setAccessibleName("Estimated compressor gain reduction")
-        self.reduction.setToolTip("Mic 1 · Estimated from JaSt field 27 assuming linear gain · 0–30 dB")
-        self.layout.addWidget(self.reduction)
-
         page = self._page("Equalizer", "eq")
         self._card(page, "Parametric", "eq", "EQ", "standard")
         self.btn_eq = self._toggle("Equalizer", "eqallon")
@@ -442,11 +432,15 @@ class FatChannelPanel(QWidget):
         self._toggle("EQ Before Compressor", "swapcompeq")
         self.output_page = page
 
+        page = self._page("Gate + Compressor + Limiter")
+        self.combined_graph = CombinedGraph()
+        self._graph_card(page, self.combined_graph).setTitle("Gate → Compressor → Limiter")
+
     def _sync_timing(self):
         for widget in (*self.s_cp_att, *self.s_cp_rel):
             widget.setEnabled(not self.auto.isChecked())
 
-    def _refresh_gate_curve(self):
+    def _refresh_curves(self):
         gate = self.presets[self.cur_ch].get("gate", {})
         supported = gate.keys() >= {"on", "threshold", "range", "release"}
         self.gate_card.setVisible(supported)
@@ -455,33 +449,21 @@ class FatChannelPanel(QWidget):
             params = gate["range"], gate.get("expander", 1), gate["threshold"]
         self.gate_graph.set_curve(params)
 
-    def set_fx_enabled(self, enabled):
-        self.graph.set_fx_enabled(enabled)
-        self.gate_graph.set_fx_enabled(enabled)
-
-    def _refresh_curve(self):
         comp = self.presets[self.cur_ch].get("comp", {})
         supported = compressor_model(comp) is not None
         self.comp_card.setVisible(supported)
         params = compressor_params(safe_compressor(comp))[2:] if supported and comp.get("on") else None
         self.graph.set_curve(params)
 
-    def update_reduction(self, gain, fx_enabled=True):
-        if self.cur_ch != 0:
-            return
-        value = 0
-        if gain is None:
-            label = "Gain Reduction —"
-        elif not fx_enabled or not self.presets[0].get("comp", {}).get("on"):
-            label = "Gain Reduction · bypass"
-        else:
-            # The bypass test establishes unity. The dB calibration is provisional.
-            value = round(-200 * math.log10(gain)) if gain else 300
-            reading = "≥30" if value >= 300 else f"{value / 10:.1f}"
-            label = f"Est. Reduction  {reading} dB"
-        self.reduction.setValue(min(value, 300))
-        if self.reduction.format() != label:
-            self.reduction.setFormat(label)
+        limit = self.presets[self.cur_ch].get("limit", {})
+        ceiling = limit.get("threshold") if limit.get("limiteron") else None
+        stages = self.gate_graph.params, self.graph.params, ceiling
+        self.combined_graph.set_curve(stages if any(stage is not None for stage in stages) else None)
+
+    def set_fx_enabled(self, enabled):
+        self.graph.set_fx_enabled(enabled)
+        self.gate_graph.set_fx_enabled(enabled)
+        self.combined_graph.set_fx_enabled(enabled)
 
     def _sidechain(self):
         self._number("Key Filter", "keyfilter", 40, 16000, 40, "Hz")
@@ -545,11 +527,8 @@ class FatChannelPanel(QWidget):
         # Populating widgets can emit change signals. Suppress edits and USB writes during refresh.
         self._loading_ui = True
         try:
-            self.reduction.setVisible(ch == 0)
             self.set_fx_enabled(True)
-            self._refresh_gate_curve()
-            self._refresh_curve()
-            self.update_reduction(None)
+            self._refresh_curves()
             doc = self.presets[ch]
             _, missing = preset_fields(doc)
             warning = self.device_warnings.get(ch, "")

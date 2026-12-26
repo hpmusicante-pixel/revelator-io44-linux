@@ -15,7 +15,7 @@ from revelator_presets import (SLOTS, read_button, read_slot, slot_label, slot_l
                                assign_button, store_preset, prepare_preset)
 from revelator_usb import RevelatorIO44
 from revelator_volume import VolumeService
-from revelator_theme import DARK_STYLE, FAT_CHANNEL_STYLE, REDUCTION_STYLE
+from revelator_theme import DARK_STYLE, FAT_CHANNEL_STYLE
 from revelator_widgets import ResetSlider, ChannelStrip, StudioKnob, PhantomLedButton
 from revelator_fatchannel import FatChannelPanel, channel_packets
 from revelator_dsp import build_reverb_payload
@@ -325,9 +325,8 @@ class RevelatorMainWindow(QMainWindow):
     def _apply_theme(self, enabled):
         self.setStyleSheet(DARK_STYLE if enabled else "")
         self.fc_panel.setStyleSheet(FAT_CHANNEL_STYLE if enabled else "")
-        for graph in (self.fc_panel.graph, self.fc_panel.gate_graph):
+        for graph in (self.fc_panel.graph, self.fc_panel.gate_graph, self.fc_panel.combined_graph):
             graph.set_dark_theme(enabled)
-        self.fc_panel.reduction.setStyleSheet(REDUCTION_STYLE if enabled else "")
         self.status_lbl.setStyleSheet(self.status_style if enabled else "")
         self.preset_warning.setStyleSheet("color: #ffc361" if enabled else "")
         for separator in self.findChildren(QFrame, "masterSeparator"):
@@ -503,8 +502,6 @@ class RevelatorMainWindow(QMainWindow):
             self.reconnect_btn.show()
             self._refresh_presets()
         self._sync_mic_presets()
-        gain = self.hw.mic1_comp_gain if self.hw.connected else None
-        self.fc_panel.update_reduction(gain, self.fat_btns[0].isChecked())
         channel = self.fc_panel.cur_ch
         self.fc_panel.set_fx_enabled(self.fat_btns[channel].isChecked())
         levels = self.hw.output_levels if self.hw.connected else None
