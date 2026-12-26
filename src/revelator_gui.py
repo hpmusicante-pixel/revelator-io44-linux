@@ -408,6 +408,9 @@ class RevelatorMainWindow(QMainWindow):
         self.mute_sync.toggled.connect(lambda enabled: self.preferences.setValue("mute_sync", enabled))
         menu.addSeparator()
         menu.addAction("Reconnect USB", lambda: self._connect_device())
+        menu.addSeparator()
+        self.reset_action = menu.addAction("Factory Reset…", self._factory_reset)
+        self.reset_action.setEnabled(False)
         self.menu_button.setMenu(menu)
         column.addWidget(self.menu_button, alignment=Qt.AlignmentFlag.AlignLeft)
         self.sidebar_split.addWidget(sidebar_panel)
@@ -503,6 +506,70 @@ class RevelatorMainWindow(QMainWindow):
             return
         self._show_button_mode(count)
         self.preferences.setValue("preset_button_mode", count)
+
+    def _factory_reset(self):
+        if not self.reset_action.isEnabled() or not self.hw.connected:
+            return
+        answer = QMessageBox.warning(
+            self, "Factory Reset",
+            "Send the native factory reset command to the connected io44?\n\n"
+            "This changes live settings and may erase device presets. Turn monitoring down first. "
+            "The panel will back up user and button presets locally before sending the command.\n\n"
+            "The panel will close and switch Startup to Load from Device so your saved mixer "
+            "settings are not automatically reapplied. Local files will be kept.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes or not self.reset_action.isEnabled() or not self.hw.connected:
+            return
+
+        self._set_status("Backing up device presets…", "#ffc361")
+        self.status_lbl.repaint()
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        backup = Path(self.hw.config_dir) / "backups" / f"reset-{stamp}"
+        try:
+            for kind, slots, read in (("user", range(16, 28), read_slot),
+                                      ("button", range(4), read_button)):
+                for slot in slots:
+                    doc = read(self.hw, slot)
+                    if doc and doc["preset_name"] != "/empty/":
+                        write_json(backup / f"{kind}-{slot}.json", doc)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._set_status("Preset backup incomplete. Reset has not been sent.", bold=True)
+            if not self.hw.connected or QMessageBox.warning(
+                    self, "Incomplete preset backup",
+                    f"{exc}\nSome presets could be lost. Reset anyway?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+                return
+
+        if not self.hw.connected or not self.reset_action.isEnabled():
+            return
+        if self._save_timer.isActive():
+            try:
+                self._save_last_state()
+            except (OSError, ValueError) as exc:
+                self._set_status(f"Session save failed. Reset was not sent. {exc}", bold=True)
+                return
+            self._save_timer.stop()
+
+        self._set_startup(False)
+        if self.preferences.status() != QSettings.Status.NoError:
+            self._set_status("Could not save Load from Device. Reset was not sent.", bold=True)
+            return
+        self._device_session = True
+        self.meter_timer.stop()
+        try:
+            self.hw.factory_reset()
+        except (OSError, RuntimeError) as exc:
+            message = f"Reset outcome unknown. {exc}\nCheck the io44 before trying again."
+        else:
+            message = "The io44 acknowledged the reset request. Check the settings after reopening."
+        finally:
+            self.hw.disconnect()
+        if backup.exists():
+            message += f"\n\nPreset backups: {backup}"
+        QMessageBox.information(self, "Factory Reset", message)
+        self.close()
 
     def _set_startup(self, restore):
         self.preferences.setValue("restore_session", restore)
@@ -775,8 +842,10 @@ class RevelatorMainWindow(QMainWindow):
 
     def _update_meters(self):
         status = self.hw.gain_status if self.hw.connected else None
+        idle = status is not None and not any(status[1]) and not self.scan_timer.isActive()
+        self.reset_action.setEnabled(idle and self.calibration is None)
         for button in self.auto_gain_buttons.values():
-            button.setEnabled(status is not None and not any(status[1]) and not self.scan_timer.isActive())
+            button.setEnabled(idle)
         mutes = self.hw.hardware_mutes if self.hw.connected else None
         for target, button in self.hardware_mute_buttons.items():
             button.setEnabled(mutes is not None)

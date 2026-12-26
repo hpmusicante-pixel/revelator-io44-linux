@@ -118,6 +118,16 @@ python3 src/revelator_presets.py --slot 16               # First Mic user slot
 python3 src/revelator_presets.py --export channels.json  # New file keyed by populated slot ID
 ```
 
+## Factory reset
+
+**Menu → Factory Reset…** requests the io44’s own reset routine. Turn down monitoring first. Live levels can change and device presets may be lost. Cancel is the default.
+
+After confirmation, the panel reads the 12 user slots and four front-panel positions. It saves populated presets as JSON under `~/.config/revelator_io44/backups/reset-<timestamp>/`. If backup fails, you can cancel or explicitly proceed with an incomplete backup. Local presets and the saved mixer session are kept.
+
+The panel sends the reset command once, releases USB and closes. Startup switches to **Load from Device** so that reopening the panel leaves the device alone. The panel cannot read every mixer setting. Check the hardware before raising monitoring levels or enabling **Apply Last App Settings** again.
+
+This feature was tested in simulation. The exact effect on user presets and button assignments is unverified. If the device does not acknowledge the command, check its state before retrying.
+
 ## Keyboard volume knob (optional)
 
 The AppImage volume helper requires `pactl` with JSON support on the host (PipeWire with PulseAudio compatibility or PulseAudio). Use `--volume check` to see which output it will control without changing the volume.

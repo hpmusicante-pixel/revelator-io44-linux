@@ -28,8 +28,15 @@ The body typically identifies an operation, target, instance and parameter block
 | Application target | `Appl` | `lppA` |
 | Status | `JaSt` | `tSaJ` |
 | Preset memory | `MemP` | `PmeM` |
+| Factory reset | `FRst` | `tsRF` |
 
 For example, the poller sends `GetP → Appl → 0 → JaSt`. In a capture, look for `PteGlppA`, four zero bytes and `tSaJ` immediately after the header.
+
+## Factory reset
+
+Universal Control 5.1.1 constructs a `SetP → Appl → 0 → FRst` request. The reset block is eight bytes including the tag and length, with no preset or settings payload. The bundled io44 firmware dispatches it to a handler that sets headphone and main output levels from a −30 dB constant, sets both preamp gains and clears channel linking. Universal Control also processes preset slots separately. The Linux panel sends only the native reset request after backing up presets. It does not write baseline presets or emulate the additional Universal Control steps.
+
+An acknowledgement confirms receipt only. The reset request is never automatically retried. Device preset retention and USB re-enumeration have not been tested.
 
 ## Live controls and meters
 

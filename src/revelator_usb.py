@@ -27,6 +27,19 @@ class RevelatorIO44:
         self.config_dir = os.path.expanduser("~/.config/revelator_io44")
         os.makedirs(os.path.join(self.config_dir, "presets"), exist_ok=True)
 
+    # SetP / Appl instance 0 / FRst. The block contains only its tag and length.
+    FACTORY_RESET = b"PteSlppA" + bytes(4) + b"tsRF" + struct.pack("<I", 8)
+
+    def factory_reset(self):
+        """Request the native reset once. A missing ACK does not imply failure."""
+        with self.lock:
+            if not self.connected:
+                raise RuntimeError("Device not connected")
+            self._stop_evt.set()
+            reply = self.send_raw_payload(self.FACTORY_RESET)
+            if len(reply) != 8 or reply[:4] != b"\x08\x00\x01\x81":
+                raise RuntimeError("No factory reset acknowledgement from io44")
+
     def _unlock_xmos(self):
         with self.lock:
             for bmReq, bReq, wVal, wIdx, wLen in [
@@ -125,7 +138,7 @@ class RevelatorIO44:
                 return b""
             try:
                 # Flash commits can take seconds. Wait for the ACK before reading back.
-                flash = body.startswith(b"PteSlppA" + bytes(4) + b"PmeM")
+                flash = body == self.FACTORY_RESET or body.startswith(b"PteSlppA" + bytes(4) + b"PmeM")
                 return bytes(self.dev.read(self.EP_IN, 4096, timeout=5000 if flash else 150))
             except usb.core.USBTimeoutError:
                 return b""
