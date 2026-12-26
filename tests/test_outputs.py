@@ -11,7 +11,7 @@ from revelator_gui import QApplication, RevelatorMainWindow
 
 
 class OutputTest(unittest.TestCase):
-    def test_device_startup_only_requests_status(self):
+    def test_device_startup_only_reads_status_and_mode(self):
         from revelator_usb import RevelatorIO44
 
         with TemporaryDirectory() as home, patch.dict(os.environ, HOME=home):
@@ -28,8 +28,10 @@ class OutputTest(unittest.TestCase):
             ok, message = hw.connect(auto_init=False)
             self.assertTrue(ok, message)
             init.assert_not_called()
-            send.assert_called_once()
-            self.assertTrue(send.call_args.args[0].startswith(b"PteGlppA"))
+            requests = [call.args[0] for call in send.call_args_list]
+            self.assertEqual([body[12:16] for body in requests], [b"tSaJ", b"iraP"])
+            self.assertTrue(all(body.startswith(b"PteGlppA") for body in requests))
+            self.assertEqual(requests[1][16:], struct.pack("<IIII", 20, 0, 17, 0))
 
     def test_mic_gain_from_status_packet(self):
         from revelator_usb import RevelatorIO44

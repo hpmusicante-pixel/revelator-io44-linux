@@ -247,6 +247,22 @@ class RevelatorMainWindow(QMainWindow):
             action.setCheckable(True)
             action.setChecked(restore == use_app)
             action.triggered.connect(lambda checked, value=use_app: self._set_startup(value))
+        modes = menu.addMenu("Preset Button Mode")
+        self.mode_group = QActionGroup(modes)
+        self.button_mode = 2
+        for count, label in ((1, "One Preset"), (2, "Two Presets")):
+            action = modes.addAction(label)
+            action.setCheckable(True)
+            action.setData(count)
+            self.mode_group.addAction(action)
+            action.triggered.connect(lambda checked, n=count: self._set_button_mode(n))
+        self.mode_note = modes.addAction("")
+        self.mode_note.setEnabled(False)
+        self.mode_note.setVisible(False)
+        self.mute_sync = menu.addAction("Channel Mute Sync")
+        self.mute_sync.setCheckable(True)
+        self.mute_sync.setChecked(self.preferences.value("mute_sync", False, type=bool))
+        self.mute_sync.toggled.connect(lambda enabled: self.preferences.setValue("mute_sync", enabled))
         menu.addSeparator()
         menu.addAction("Reconnect USB", lambda: self._connect_device())
         self.menu_button.setMenu(menu)
@@ -259,6 +275,7 @@ class RevelatorMainWindow(QMainWindow):
             for cname, cid, is_st in self.CHANNELS:
                 st = ChannelStrip(cname, cid, bid, self._on_strip_change, stereo=is_st, is_master=False)
                 self.strips[(cid, bid)] = st
+                st.mute_btn.clicked.connect(lambda muted, c=cid: self._sync_channel_mute(c, muted))
                 tl.addWidget(st)
             sep = QFrame(); sep.setFrameShape(QFrame.Shape.VLine)
             sep.setObjectName("masterSeparator")
@@ -312,6 +329,33 @@ class RevelatorMainWindow(QMainWindow):
         self.status_style = ("font-weight: bold; " if bold else "") + f"color: {color};"
         self.status_lbl.setStyleSheet(self.status_style if self.styleSheet() else "")
         self.status_lbl.setText(message)
+
+    def _sync_channel_mute(self, channel, muted):
+        # Only user clicks propagate. Restoring a session keeps each saved mix intact.
+        if self.mute_sync.isChecked():
+            for _, bus in self.BUSES:
+                self.strips[channel, bus].mute_btn.setChecked(muted)
+
+    def _show_button_mode(self, count, note=""):
+        self.mode_note.setText(note)
+        self.mode_note.setVisible(bool(note))
+        self.button_mode = count
+        for action in self.mode_group.actions():
+            action.setChecked(action.data() == count)
+        for combo in self.mic_presets.values():
+            combo.model().item(1).setEnabled(count != 1)
+
+    def _set_button_mode(self, count):
+        try:
+            if not self.hw.connected:
+                raise RuntimeError("Connect the io44 to change preset button mode")
+            self.hw.set_preset_button_mode(count)
+        except (OSError, RuntimeError, ValueError) as error:
+            self._show_button_mode(self.button_mode, self.mode_note.text())
+            self._set_status(f"Status: {error}", bold=True)
+            return
+        self._show_button_mode(count)
+        self.preferences.setValue("preset_button_mode", count)
 
     def _set_startup(self, restore):
         self.preferences.setValue("restore_session", restore)
@@ -428,7 +472,16 @@ class RevelatorMainWindow(QMainWindow):
         self.reconnect_btn.setVisible(not ok)
         if initial or ok:
             self._device_session = not restore or not ok
+        saved_mode = self.preferences.value("preset_button_mode")
+        saved_mode = int(saved_mode) if str(saved_mode) in ("1", "2") else None
+        current = self.hw.preset_button_mode if ok else None
+        if current is not None:
+            self._show_button_mode(current)
+        else:
+            self._show_button_mode(saved_mode or 2, "Last saved setting" if saved_mode else "Factory default")
         if ok:
+            if restore and saved_mode and saved_mode != current:
+                self._set_button_mode(saved_mode)
             self._read_button_presets()
             if restore and os.path.exists(self.last_state_path):
                 with open(self.last_state_path) as saved:
@@ -838,7 +891,7 @@ class RevelatorMainWindow(QMainWindow):
         scanning = self.scan_timer.isActive()
         self.scan_timer.stop()
         try:
-            slots = range(2*ch, 2*ch + 2) if button else user_slots(ch)
+            slots = range(2*ch, 2*ch + self.button_mode) if button else user_slots(ch)
             read = read_button if button else read_slot
             contents = {slot: read(self.hw, slot) for slot in slots}
             options = []

@@ -12,6 +12,7 @@ class RevelatorIO44:
         self.output_levels = None
         self.mic1_comp_gain = None
         self.preset_status = None
+        self.preset_button_mode = None
         # Preset transfers hold this lock across multiple calls to send_raw_payload, which locks again.
         self.lock = threading.RLock()
         # Each meter exposes a normalized (left, right) pair in [0, 1]. Mono inputs repeat the same value.
@@ -68,6 +69,7 @@ class RevelatorIO44:
                     for b in (0, 1, 2):
                         self.set_bus_master(b, 0.0)
             self.poll_once()
+            self.preset_button_mode = self.read_preset_button_mode()
             self._start_polling()
             return True, f"Connected & Ready (Bus {dev.bus}, Addr {dev.address})"
         except Exception as e:
@@ -89,6 +91,7 @@ class RevelatorIO44:
         self.output_levels = None
         self.mic1_comp_gain = None
         self.preset_status = None
+        self.preset_button_mode = None
 
     def _drain_in(self):
         if not self.dev:
@@ -219,6 +222,28 @@ class RevelatorIO44:
     def set_mic_gain(self, mic_idx: int, gain_db: float):
         gain_db = max(0.0, min(60.0, float(gain_db)))
         self.send_raw_payload(b"PteS" + b"lppA" + struct.pack("<I", 0) + b"araP" + struct.pack("<IIIf", 0x14, mic_idx, 3, gain_db))
+
+    def read_preset_button_mode(self):
+        # Some firmware echoes the request, so use an invalid count as the placeholder.
+        parameter = b"lppA" + bytes(4) + b"iraP" + struct.pack("<III", 20, 0, 17)
+        try:
+            reply = self.send_raw_payload(b"PteG" + parameter + bytes(4))
+        except OSError:
+            return None
+        if len(reply) == 40 and reply[8:36] == b"ylpR" + parameter:
+            count, = struct.unpack_from("<I", reply, 36)
+            if count in (1, 2):
+                return count
+        return None
+
+    def set_preset_button_mode(self, count: int):
+        if count not in (1, 2):
+            raise ValueError("Choose one or two presets")
+        packet = b"PteSlppA" + bytes(4) + b"iraP" + struct.pack("<IIII", 20, 0, 17, count)
+        reply = self.send_raw_payload(packet)
+        if len(reply) != 8 or reply[:4] != b"\x08\x00\x01\x81":
+            raise RuntimeError("No preset button mode acknowledgement from io44")
+        self.preset_button_mode = count
 
     def select_mic_preset(self, channel, slot):
         if channel not in (0, 1) or slot not in (2 * channel, 2 * channel + 1):

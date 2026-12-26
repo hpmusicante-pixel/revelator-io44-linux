@@ -79,6 +79,10 @@ Channel presets leave mixer levels, gain, pan, phantom power, processing bypass,
 
 ### Startup settings
 
+**Menu → Preset Button Mode** sets both Mic and Headset buttons. With **One Preset**, a press toggles between Button 1 and bypass. Button 2 is greyed out and unavailable for assignment. With **Two Presets** (the factory default), press to switch presets and hold to bypass. The app remembers acknowledged changes and reapplies them with **Apply Last App Settings**. **Load from Device** leaves the hardware mode alone. If the device does not report its mode, the menu shows the last saved setting or the factory default of Two Presets. A note identifies the fallback. If you changed the mode elsewhere, select it again to confirm it on the device.
+
+**Menu → Channel Mute Sync** links subsequent channel mute and unmute clicks across Main Out and both stream mixes. Enabling it leaves existing mutes intact. Master mutes always work independently.
+
 Choose **Menu → Startup** to set what happens on the next launch or USB reconnect.
 
 - **Apply Last App Settings** (default) sends the saved session to the device, including mixer levels and phantom power. Monitor volume, headphone volume and blend follow the hardware.

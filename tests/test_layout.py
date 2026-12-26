@@ -8,6 +8,86 @@ from revelator_gui import QApplication, RevelatorMainWindow
 
 
 class LayoutTest(unittest.TestCase):
+    def test_button_mode_menu_requires_ack(self):
+        import struct
+
+        app = QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as home, patch.dict(os.environ, HOME=home), \
+                patch.object(RevelatorMainWindow, "_connect_device"):
+            window = RevelatorMainWindow()
+            one, two = window.mode_group.actions()
+            with patch.object(window.hw, "connected", True), \
+                    patch.object(window.hw, "send_raw_payload") as send:
+                send.return_value = bytes.fromhex("0800018101000000")
+                one.trigger()
+                send.assert_called_once_with(b"PteSlppA" + bytes(4) + b"iraP" +
+                                             struct.pack("<IIII", 20, 0, 17, 1))
+                window._refresh_presets()
+                for combo in window.mic_presets.values():
+                    self.assertTrue(combo.model().item(0).isEnabled())
+                    self.assertFalse(combo.model().item(1).isEnabled())
+                send.return_value = b""
+                two.trigger()
+                self.assertTrue(one.isChecked())
+                self.assertEqual(window.preferences.value("preset_button_mode", type=int), 1)
+                send.return_value = bytes.fromhex("0800018102000000")
+                two.trigger()
+                for combo in window.mic_presets.values():
+                    self.assertTrue(combo.model().item(1).isEnabled())
+            window.close()
+
+    def test_device_startup_button_mode(self):
+        from revelator_usb import RevelatorIO44
+
+        app = QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as home, patch.dict(os.environ, HOME=home), \
+                patch.object(RevelatorIO44, "connect", return_value=(True, "Connected")), \
+                patch.object(RevelatorMainWindow, "_read_button_presets"), \
+                patch.object(RevelatorIO44, "set_preset_button_mode") as write:
+            window = RevelatorMainWindow()
+            self.assertEqual(window.mode_group.checkedAction().data(), 2)
+            window._set_startup(False)
+            window.preferences.setValue("preset_button_mode", 1)
+            window._connect_device()
+            self.assertEqual(window.mode_group.checkedAction().data(), 1)
+            self.assertTrue(window.mode_note.isVisible())
+            window.hw.preset_button_mode = 2
+            window._connect_device()
+            self.assertEqual(window.mode_group.checkedAction().data(), 2)
+            self.assertFalse(window.mode_note.isVisible())
+            write.assert_not_called()
+            window.close()
+
+    def test_mode_read_rejects_echo_and_wrong_parameter(self):
+        from revelator_usb import RevelatorIO44
+
+        with TemporaryDirectory() as home, patch.dict(os.environ, HOME=home):
+            hw = RevelatorIO44()
+            with patch.object(hw, "send_raw_payload") as send:
+                prefix = bytes(8) + b"ylpRlppA" + bytes(4) + b"iraP" + bytes([20]) + bytes(7)
+                for parameter, count, expected in ((17, 0, None), (16, 1, None), (17, 2, 2), (17, 1, 1)):
+                    send.return_value = prefix + bytes([parameter, 0, 0, 0, count, 0, 0, 0])
+                    self.assertEqual(hw.read_preset_button_mode(), expected)
+
+    def test_channel_mute_sync_only_links_same_channel(self):
+        app = QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as home, patch.dict(os.environ, HOME=home), \
+                patch.object(RevelatorMainWindow, "_connect_device"):
+            window = RevelatorMainWindow()
+            sync = next(a for a in window.menu_button.menu().actions() if a.text() == "Channel Mute Sync")
+            sync.trigger()
+            with patch.object(window.hw, "set_mixer_send") as send:
+                window.strips[4, 1].mute_btn.click()
+                self.assertEqual({call.args for call in send.call_args_list},
+                                 {(bus, 4, -96) for bus in range(3)})
+                self.assertFalse(any(m.mute_btn.isChecked() for m in window.masters.values()))
+                window.strips[4, 2].mute_btn.click()
+                self.assertFalse(any(s.mute_btn.isChecked() for s in window.strips.values()))
+                sync.trigger()
+                window.strips[4, 0].mute_btn.click()
+                self.assertFalse(window.strips[4, 1].mute_btn.isChecked())
+            window.close()
+
     def test_compressor_panel_order(self):
         from revelator_fatchannel import FatChannelPanel
 

@@ -77,6 +77,7 @@ The [preset code](src/revelator_presets.py) distinguishes two memory areas. Alwa
 
 Line presets are local files. The [channel library](src/revelator_library.py) uses JSON on disk. USB memory transfers use a 2,048-byte frame containing a 2,028-byte `MemP` block. Its 29-byte header leaves 1,999 bytes available. The app limits writes to 1,998 bytes per preset. The UBJSON payload uses **big-endian** numeric values inside the little-endian USB frame.
 
+* **Preset Button Mode** uses application integer parameter 17 on channel 0 with a count of 1 or 2. Universal Control maps global parameter 8 (`presetButtonMode`) to this write. On connection, the app requests this parameter with a placeholder of 0. The tested io44 echoed the placeholder, so the app accepts only replies for this parameter with a value of 1 or 2. Writes require an acknowledgement. Physical button behavior has not been verified on hardware.
 * **Select a button** sends application integer parameter 16 and checks the active position through `JaSt`. Selection alone does not write preset memory.
 * **Store** writes the document to a user slot without selecting it.
 * **Assign** selects the target button if needed, sends live DSP packets, checks that the button is still selected and writes `Stat`. The app then checks selection and bypass again. An interrupted assignment can leave live processing changed even if the preset was never committed.
