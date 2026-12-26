@@ -11,6 +11,45 @@ from revelator_gui import QApplication, RevelatorMainWindow
 
 
 class OutputTest(unittest.TestCase):
+    def test_hardware_mutes(self):
+        app = QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as home, patch.dict(os.environ, HOME=home), \
+                patch.object(RevelatorMainWindow, "_connect_device"):
+            window = RevelatorMainWindow()
+            window._device_session = True
+            hw = window.hw
+            hw.connected = True
+            packet = bytearray(240)
+            packet[20:24] = b"tSaJ"
+            ack = bytes.fromhex("0800018101000000")
+            for key, channel, param, bit in (("phones", 0, 6, 4), ("mic", 0, 7, 8),
+                                             ("headset", 1, 7, 16), ("line", 2, 7, 32768)):
+                struct.pack_into("<I", packet, 204, bit | 2)
+                with patch.object(hw, "send_raw_payload", return_value=packet) as send:
+                    hw.poll_once()
+                    send.reset_mock()
+                    window._update_meters()
+                    send.assert_not_called()
+                    self.assertEqual(window.monitor_status.text(), "Monitor: Muted")
+                    buttons = window.hardware_mute_buttons
+                    self.assertEqual([k for k, b in buttons.items() if b.isChecked()], [key])
+                    struct.pack_into("<I", packet, 204, 0)
+                    send.side_effect = [ack, packet]
+                    buttons[key].click()
+                    self.assertEqual(send.call_args_list[0].args[0], b"PteSlppA" + bytes(4)
+                                     + b"iraP" + struct.pack("<IIII", 20, channel, param, 0))
+                    self.assertFalse(any(hw.hardware_mutes.values()))
+            with patch.object(hw, "send_raw_payload", side_effect=[ack, packet, packet, packet]):
+                with self.assertRaises(RuntimeError):
+                    hw.set_phones_mute(True)
+            with patch.object(hw, "send_raw_payload", return_value=b""):
+                with self.assertRaises(RuntimeError):
+                    hw.set_phones_mute(True)
+                hw.poll_once()
+                window._update_meters()
+                self.assertFalse(any(b.isEnabled() for b in buttons.values()))
+            window.close()
+
     def test_device_startup_only_reads_status_and_mode(self):
         from revelator_usb import RevelatorIO44
 

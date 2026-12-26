@@ -95,6 +95,7 @@ class RevelatorMainWindow(QMainWindow):
         self.button_presets = {}
         self.displayed_slots = {}
 
+        self.hardware_mute_buttons = {}
         self.input_controls = {}
         ch_configs = [
             ("Mic 1 (XMAX-L)", 0, 3, 600, 240, True),
@@ -176,6 +177,8 @@ class RevelatorMainWindow(QMainWindow):
                 assign.clicked.connect(lambda _, c=hw_ch: self._write_channel(c, True))
                 row.addWidget(assign)
             row.addWidget(fb)
+            target = ("mic", "headset", "line")[hw_ch]
+            row.addWidget(self._mute_button(target, "HW Mute", f"Mute {title} on the device across all mixes"))
             gl.addLayout(row)
             left.addWidget(gb)
 
@@ -199,6 +202,12 @@ class RevelatorMainWindow(QMainWindow):
             knobs.addWidget(knob, 1, alignment=Qt.AlignmentFlag.AlignHCenter)
             self.output_controls.append(knob)
         self.blend_knob = self.output_controls[2]
+        mute_row = QHBoxLayout()
+        self.monitor_status = QLabel("Monitor: —")
+        self.monitor_status.setToolTip("Use the io44 front-panel Mute button to mute or unmute Main Out")
+        mute_row.addWidget(self.monitor_status)
+        mute_row.addWidget(self._mute_button("phones", "Mute Headphones", "Mute only the headphone output"))
+        outputs.addLayout(mute_row)
         outputs.addWidget(QLabel("Headset Monitor Source:"))
         self.ph_src_group = QButtonGroup(self)
         self.ph_radios = {}
@@ -548,7 +557,23 @@ class RevelatorMainWindow(QMainWindow):
             button.setChecked(enabled)
         button.setText("FX On" if enabled else "FX Off")
 
+    def _mute_button(self, target, label, description):
+        button = QPushButton(label)
+        button.setCheckable(True)
+        button.setEnabled(False)
+        button.setToolTip(description)
+        button.setAccessibleName(description)
+        button.clicked.connect(lambda muted: self._safe(lambda: self.hw.set_hardware_mute(target, muted)))
+        self.hardware_mute_buttons[target] = button
+        return button
+
     def _update_meters(self):
+        mutes = self.hw.hardware_mutes if self.hw.connected else None
+        for target, button in self.hardware_mute_buttons.items():
+            button.setEnabled(mutes is not None)
+            button.setChecked(mutes is not None and mutes[target])
+        monitor = "—" if mutes is None else ("Muted" if mutes["monitor"] else "Unmuted")
+        self.monitor_status.setText(f"Monitor: {monitor}")
         if not self.hw.connected and self.reconnect_btn.isHidden():
             self.scan_timer.stop()
             self._set_status("Status: USB disconnected", bold=True)

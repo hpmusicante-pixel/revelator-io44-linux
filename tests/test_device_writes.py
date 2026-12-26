@@ -118,7 +118,7 @@ class DeviceWriteTest(unittest.TestCase):
         w.fc_panel.show_button(1, self.preset)
         for channel, selector in w.selectors.items():
             buttons = {b.text(): b for b in selector.parentWidget().findChildren(QPushButton)}
-            expected = {"Save As", "FX On" if w.fat_btns[channel].isChecked() else "FX Off"}
+            expected = {"Save As", "HW Mute", "FX On" if w.fat_btns[channel].isChecked() else "FX Off"}
             if channel < 2:
                 expected.update({"Store", "Assign"})
             self.assertEqual(set(buttons), expected)

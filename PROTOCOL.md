@@ -53,9 +53,11 @@ Mix IDs are 0 for Main Out, 1 for Stream Mix A and 2 for Stream Mix B. The heads
 | --- | --- |
 | Floats 0–19 | Input and output meter pairs |
 | Float 27 | Estimated Mic 1 compressor gain, provisionally treated as linear |
-| Bytes 196–207 | Three unsigned 32-bit integers for Mic slot, Headset slot and bypass flags |
+| Bytes 196–207 | Three unsigned 32-bit integers for Mic slot, Headset slot and mute/bypass flags |
 | Floats 45–47 | Headphones, monitor and mic/playback blend |
 | Floats 48–49 | Mic and headset gain readings |
+
+**Hardware mutes.** The flag word at byte 204 uses masks 0x02 for Monitor, 0x04 for Headphones, 0x08 for Mic 1, 0x10 for Headset mic and 0x8000 for Line 3/4. Set bits mean muted. Application integer parameter 6 on channel 0 controls headphones. Parameter 7 on channels 0, 1 and 2 controls the three analog inputs respectively. Write 1 to mute or 0 to unmute. The app checks both acknowledgement and status. All four writes were verified by status readback on an io44. The bundled firmware’s application integer handler has no corresponding Main Out mute write. Monitor mute is displayed from status only.
 
 The panel uses blend changes to recalculate Mic 1 and Playback sends on Main Out. Status does not provide a complete copy of the active DSP settings.
 

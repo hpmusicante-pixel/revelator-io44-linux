@@ -10,6 +10,7 @@ class RevelatorIO44:
         self.seq = 1
         self.connected = False
         self.output_levels = None
+        self.hardware_mutes = None
         self.mic1_comp_gain = None
         self.preset_status = None
         self.preset_button_mode = None
@@ -64,8 +65,7 @@ class RevelatorIO44:
                 try:
                     self.set_voice_fx(0)
                 except Exception:
-                    # Only on Voice FX failure, unmute headphones and reset all three bus masters to unity.
-                    self.set_phones_mute(False)
+                    # Preserve hardware mutes even if Voice FX initialization fails.
                     for b in (0, 1, 2):
                         self.set_bus_master(b, 0.0)
             self.poll_once()
@@ -89,6 +89,7 @@ class RevelatorIO44:
         self.dev = None
         self.connected = False
         self.output_levels = None
+        self.hardware_mutes = None
         self.mic1_comp_gain = None
         self.preset_status = None
         self.preset_button_mode = None
@@ -139,6 +140,10 @@ class RevelatorIO44:
         if len(resp) >= 240 and resp[20:24] == b"tSaJ":
             # JaSt includes two absolute front-panel slot IDs and bypass flags.
             mic, headset, flags = struct.unpack_from("<3I", resp, 196)
+            self.hardware_mutes = {
+                "monitor": bool(flags & 2), "phones": bool(flags & 4),
+                "mic": bool(flags & 8), "headset": bool(flags & 16), "line": bool(flags & 0x8000),
+            }
             self.preset_status = (
                 ((mic, not flags & 32), (headset, not flags & 64))
                 if mic in (0, 1) and headset in (2, 3) else None
@@ -168,6 +173,7 @@ class RevelatorIO44:
                 self.live_gain2 = round(v[49], 1)
 
             return phones
+        self.hardware_mutes = None
         self.mic1_comp_gain = None
 
     def adjust_phones(self, delta: int):
@@ -262,8 +268,25 @@ class RevelatorIO44:
     def set_phones_source(self, src_id: int):
         self.send_raw_payload(b"PteS" + b"lppA" + struct.pack("<I", 0) + b"iraP" + struct.pack("<IIII", 0x14, 0, 11, max(0, min(2, int(src_id)))))
 
+    def set_hardware_mute(self, target: str, muted: bool):
+        # The monitor flag is read-only in the io44 application parameter handler.
+        channel, parameter = {"phones": (0, 6), "mic": (0, 7),
+                              "headset": (1, 7), "line": (2, 7)}[target]
+        body = b"PteSlppA" + bytes(4) + b"iraP" + struct.pack(
+            "<IIII", 20, channel, parameter, int(bool(muted)))
+        with self.lock:
+            reply = self.send_raw_payload(body)
+            if len(reply) != 8 or reply[:4] != b"\x08\x00\x01\x81":
+                raise RuntimeError(f"No {target} mute acknowledgement from io44")
+            for _ in range(3):
+                time.sleep(.02)
+                self.poll_once()
+                if self.hardware_mutes is not None and self.hardware_mutes[target] == muted:
+                    return
+            raise RuntimeError(f"io44 did not confirm {target} mute setting")
+
     def set_phones_mute(self, muted: bool):
-        self.send_raw_payload(b"PteS" + b"lppA" + struct.pack("<I", 0) + b"iraP" + struct.pack("<IIII", 0x14, 0, 15, 1 if muted else 0))
+        self.set_hardware_mute("phones", muted)
 
     def _set_output_level(self, parameter: int, ratio: float, minimum: float = 0.0):
         level = max(minimum, min(1.0, float(ratio)))
