@@ -1,10 +1,11 @@
 import math
+import time
 from datetime import datetime
 from pathlib import Path
 from revelator_library import ChannelLibrary, CHANNELS, validate, write_json
 import sys, os, json, struct
 from PyQt6.QtWidgets import (
-    QDialogButtonBox, QFormLayout, QLineEdit, QMenu,
+    QProgressBar, QDialogButtonBox, QFormLayout, QLineEdit, QMenu,
     QDialog, QFileDialog, QListWidget, QMessageBox, QSplitter, QScrollArea,
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QTabWidget, QGroupBox, QComboBox, QInputDialog, QFrame, QRadioButton, QButtonGroup
@@ -13,12 +14,95 @@ from PyQt6.QtCore import Qt, QTimer, QSignalBlocker, QSettings, qVersion
 from PyQt6.QtGui import QActionGroup, QIcon
 from revelator_presets import (SLOTS, read_button, read_slot, slot_label, slot_location, user_slots,
                                assign_button, store_preset, prepare_preset)
+from revelator_autogain import AutoGain
 from revelator_usb import RevelatorIO44
 from revelator_volume import VolumeService
 from revelator_theme import DARK_STYLE, FAT_CHANNEL_STYLE
 from revelator_widgets import ResetSlider, ChannelStrip, StudioKnob, PhantomLedButton
 from revelator_fatchannel import FatChannelPanel, channel_packets
 from revelator_dsp import build_reverb_payload
+
+class AutoGainDialog(QDialog):
+    def __init__(self, parent, channel):
+        super().__init__(parent)
+        self.session = AutoGain(parent.hw, channel)
+        self.gain = None
+        self.error = None
+        self.setWindowTitle(f"Auto Gain · {('Mic 1', 'Headset')[channel]}")
+        layout = QVBoxLayout(self)
+        self.mode = QComboBox()
+        self.mode.addItems(["Peak  (−3 dBFS)", "RMS  (−18 dBFS)"])
+        layout.addWidget(self.mode)
+        self.info = QLabel("Turn monitoring down before starting. Gain changes live.\n"
+                           "Speak or play at your usual loudest level for 5 seconds.\n"
+                           "A quiet signal can cause a large gain increase.")
+        layout.addWidget(self.info)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 5000)
+        self.progress.setValue(0)
+        layout.addWidget(self.progress)
+        buttons = QDialogButtonBox()
+        self.cancel = buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
+        self.cancel.clicked.connect(self.reject)
+        self.action = buttons.addButton("Start", QDialogButtonBox.ButtonRole.ActionRole)
+        self.action.clicked.connect(self._start_or_keep)
+        layout.addWidget(buttons)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._update)
+
+    def _start_or_keep(self):
+        if self.gain is not None:
+            try:
+                self.session.verify(self.gain)
+            except (OSError, RuntimeError) as exc:
+                self.info.setText(str(exc))
+                return
+            self.accept()
+            return
+        try:
+            self.session.start(self.mode.currentIndex())
+        except (OSError, RuntimeError) as exc:
+            self.error = str(exc)
+            self.reject()
+            return
+        self.mode.setEnabled(False)
+        self.action.setEnabled(False)
+        self.cancel.setText("Restore original gain")
+        self.timer.start(80)
+        self._update()
+
+    def _update(self):
+        try:
+            self.gain = self.session.result()
+        except (OSError, RuntimeError) as exc:
+            self.error = str(exc)
+            self.reject()
+            return
+        if self.gain is None:
+            elapsed = time.monotonic() - self.session.started
+            self.progress.setValue(min(5000, int(elapsed * 1000)))
+            self.info.setText(f"Speak or play now · {max(0, 5 - elapsed):.1f} s remaining\n"
+                              f"Original gain {self.session.original:.1f} dB")
+            return
+        self.timer.stop()
+        self.progress.setValue(5000)
+        text = f"Live gain {self.gain:.1f} dB · Original gain {self.session.original:.1f} dB"
+        if self.gain == 0:
+            text += "\nGain stayed at zero. Check the input signal before keeping it."
+        self.info.setText(text)
+        self.action.setText("Keep gain")
+        self.action.setEnabled(True)
+
+    def reject(self):
+        if self.session.started is not None:
+            self.timer.stop()
+            try:
+                self.session.restore()
+            except (OSError, RuntimeError) as exc:
+                self.error = f"Check input gain. Could not confirm restoration to {self.session.original:.1f} dB. {exc}"
+            self.session.started = None
+        super().reject()
+
 
 class RevelatorMainWindow(QMainWindow):
     # (display name, input_id, stereo)
@@ -95,11 +179,13 @@ class RevelatorMainWindow(QMainWindow):
         self.button_presets = {}
         self.displayed_slots = {}
 
+        self.auto_gain_buttons = {}
+        self.calibration = None
         self.hardware_mute_buttons = {}
         self.input_controls = {}
         ch_configs = [
             ("Mic 1 (XMAX-L)", 0, 3, 600, 240, True),
-            ("Mic 2 (Headset)", 1, 4, 250, 140, False),
+            ("Mic 2 (Headset)", 1, 4, 300, 140, False),
             ("Line In 3/4 (Stereo)", 2, 6, 240, 0, False),
         ]
         for title, hw_ch, in_id, gmax, gdef, has_48v in ch_configs:
@@ -159,7 +245,15 @@ class RevelatorMainWindow(QMainWindow):
                     combo.addItem(f"Button {pos + 1}", hw_ch * 2 + pos)
                 self.mic_presets[hw_ch] = combo
             combo.activated.connect(lambda index, c=hw_ch: self._choose_preset(c, index))
-            gl.addWidget(combo)
+            preset_row = QHBoxLayout()
+            preset_row.addWidget(combo, 1)
+            if hw_ch < 2:
+                auto = QPushButton("Auto Gain…")
+                auto.setEnabled(False)
+                auto.clicked.connect(lambda _, c=hw_ch: self._auto_gain(c))
+                self.auto_gain_buttons[hw_ch] = auto
+                preset_row.addWidget(auto)
+            gl.addLayout(preset_row)
             save = QPushButton("Save As")
             save_menu = QMenu(save)
             save_menu.addAction("Save Local Preset", lambda checked=False, c=hw_ch: self._save_preset(c))
@@ -557,6 +651,18 @@ class RevelatorMainWindow(QMainWindow):
             button.setChecked(enabled)
         button.setText("FX On" if enabled else "FX Off")
 
+    def _auto_gain(self, channel):
+        dialog = self.calibration = AutoGainDialog(self, channel)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.gain_knobs[channel].setValue(round(dialog.gain * 10), emit=False)
+            self._schedule_save()
+        elif dialog.session.restored:
+            self.gain_knobs[channel].setValue(round(dialog.session.original * 10), emit=False)
+        if dialog.error:
+            self._set_status(f"Auto Gain: {dialog.error}", bold=True)
+        self.calibration = None
+        dialog.deleteLater()
+
     def _mute_button(self, target, label, description):
         button = QPushButton(label)
         button.setCheckable(True)
@@ -568,6 +674,9 @@ class RevelatorMainWindow(QMainWindow):
         return button
 
     def _update_meters(self):
+        status = self.hw.gain_status if self.hw.connected else None
+        for button in self.auto_gain_buttons.values():
+            button.setEnabled(status is not None and not any(status[1]) and not self.scan_timer.isActive())
         mutes = self.hw.hardware_mutes if self.hw.connected else None
         for target, button in self.hardware_mute_buttons.items():
             button.setEnabled(mutes is not None)
@@ -1025,6 +1134,8 @@ class RevelatorMainWindow(QMainWindow):
         self._schedule_save()
 
     def closeEvent(self, event):
+        if self.calibration is not None:
+            self.calibration.reject()
         save_on_close = self._save_timer.isActive() or not self._device_session
         self._save_timer.stop()
         self.scan_timer.stop()

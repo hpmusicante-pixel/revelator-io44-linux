@@ -61,6 +61,14 @@ Mix IDs are 0 for Main Out, 1 for Stream Mix A and 2 for Stream Mix B. The heads
 
 The panel uses blend changes to recalculate Mic 1 and Playback sends on Main Out. Status does not provide a complete copy of the active DSP settings.
 
+## Auto Gain
+
+Use application integer parameter 19 to set Peak (0) or RMS (1), then 15 to start (1) or stop (0). Both writes use the selected input channel, 0 for Mic 1 or 1 for Headset. The bundled firmware shares the mode across inputs. The panel runs one calibration at a time and sets the mode before every run.
+
+The active masks in the flag word at byte 204 are 0x2000 for Mic 1 and 0x4000 for Headset. Watch for activation and subsequent deactivation, then read gain from status floats 48 and 49. Stopping can apply a partial measurement. Cancellation therefore waits for inactive status before writing the original gain with float parameter 3 and verifying readback.
+
+The bundled firmware indicates a five-second window, −3 dBFS peak and −18 dBFS RMS targets, and gain ceilings of 60 and 30 dB respectively for Mic 1 and Headset. A live Mic 1 Peak test confirmed the flag transition and restoration from 0 to 55 dB. That test returned 0 dB, so nonzero calibration results, RMS and Headset remain unverified on hardware.
+
 ## From a channel document to live DSP
 
 [Fat Channel](src/revelator_fatchannel.py) keeps a channel document in device units so displaying rounded slider values does not lose preset precision. It translates supported processors into live commands. Unsupported models can remain in the document even when the editor cannot apply them.

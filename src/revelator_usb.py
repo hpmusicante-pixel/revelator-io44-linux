@@ -10,6 +10,7 @@ class RevelatorIO44:
         self.seq = 1
         self.connected = False
         self.output_levels = None
+        self.gain_status = None
         self.hardware_mutes = None
         self.mic1_comp_gain = None
         self.preset_status = None
@@ -89,6 +90,7 @@ class RevelatorIO44:
         self.dev = None
         self.connected = False
         self.output_levels = None
+        self.gain_status = None
         self.hardware_mutes = None
         self.mic1_comp_gain = None
         self.preset_status = None
@@ -135,6 +137,10 @@ class RevelatorIO44:
         return min(1.0, (v - 0.065) / 2.35)
 
     def poll_once(self):
+        with self.lock:
+            return self._poll_status()
+
+    def _poll_status(self):
         jast_body = b"PteG" + b"lppA" + struct.pack("<I", 0) + b"tSaJ" + struct.pack("<I", 0xdc) + (b"\x00" * 212)
         resp = self.send_raw_payload(jast_body, read_reply=True)
         if len(resp) >= 240 and resp[20:24] == b"tSaJ":
@@ -149,6 +155,7 @@ class RevelatorIO44:
                 if mic in (0, 1) and headset in (2, 3) else None
             )
             v = struct.unpack("<53f", resp[28:240])
+            self.gain_status = (time.monotonic(), (bool(flags & 0x2000), bool(flags & 0x4000)), v[48:50])
             self.mic1_comp_gain = v[27] if 0 <= v[27] <= 1 else None
             # JaSt reports headphones, monitor and mic/playback blend.
             phones, monitor, blend = v[45:48]
@@ -173,6 +180,7 @@ class RevelatorIO44:
                 self.live_gain2 = round(v[49], 1)
 
             return phones
+        self.gain_status = None
         self.hardware_mutes = None
         self.mic1_comp_gain = None
 
@@ -228,6 +236,14 @@ class RevelatorIO44:
     def set_mic_gain(self, mic_idx: int, gain_db: float):
         gain_db = max(0.0, min(60.0, float(gain_db)))
         self.send_raw_payload(b"PteS" + b"lppA" + struct.pack("<I", 0) + b"araP" + struct.pack("<IIIf", 0x14, mic_idx, 3, gain_db))
+
+    def set_auto_gain(self, channel, parameter, value):
+        if channel not in (0, 1) or parameter not in (15, 19) or value not in (0, 1):
+            raise ValueError("Invalid Auto Gain command")
+        packet = b"PteSlppA" + bytes(4) + b"iraP" + struct.pack("<IIII", 20, channel, parameter, value)
+        reply = self.send_raw_payload(packet)
+        if len(reply) != 8 or reply[:4] != b"\x08\x00\x01\x81":
+            raise RuntimeError("No Auto Gain acknowledgement from io44")
 
     def read_preset_button_mode(self):
         # Some firmware echoes the request, so use an invalid count as the placeholder.

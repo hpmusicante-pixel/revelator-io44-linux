@@ -48,6 +48,15 @@ Each of the three mixes has its own faders, mutes and master level. Choose **Mai
 * **Compressor graph** plots input (horizontal) against estimated steady-state output (vertical) in dB. The dashed diagonal shows unity and the amber line marks threshold. Attack and release affect timing, so they leave the curve unchanged.
 * **Gate + Compressor + Limiter** previews the steady-state response in that order. Vertical amber lines mark the gate and compressor thresholds relative to the original input. The horizontal amber line shows the limiter threshold, modeled as a hard output ceiling. Bypassed stages are skipped. The preview excludes EQ, filters, sidechain effects and timing.
 
+## Auto Gain
+
+Choose **Auto Gain…** next to the Mic 1 or Headset preset. Turn monitoring down first. The io44 changes preamp gain live, and a quiet signal can lead to high gain. The selected input starts at 0 dB. Speak or play at your usual loudest level for about five seconds after pressing **Start**.
+
+- **Peak** targets −3 dBFS using the loudest measured level.
+- **RMS** targets −18 dBFS using the average signal power. Loud peaks can still clip.
+
+The device applies the result immediately. **Keep gain** saves it with the mixer session. **Restore original gain** or Escape stops calibration and restores the preamp gain read before starting. If the result stays at 0 dB, check the signal before keeping it. If USB disconnects, check the gain on the device before resuming monitoring. The app cannot restore it while disconnected.
+
 ## Fat Channel and reverb
 
 Select **Mic**, **Headset** or **Line 3/4** in the top row of tabs below the mixer. The processing tab in the second row stays selected when you switch inputs. Drag the divider to resize the editor. Edits take effect immediately. Drag a slider, double-click it to reset, or type a value in the adjacent box.

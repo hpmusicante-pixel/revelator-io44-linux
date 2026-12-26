@@ -120,7 +120,7 @@ class DeviceWriteTest(unittest.TestCase):
             buttons = {b.text(): b for b in selector.parentWidget().findChildren(QPushButton)}
             expected = {"Save As", "HW Mute", "FX On" if w.fat_btns[channel].isChecked() else "FX Off"}
             if channel < 2:
-                expected.update({"Store", "Assign"})
+                expected.update({"Store", "Assign", "Auto Gain…"})
             self.assertEqual(set(buttons), expected)
             with patch.object(w, "_save_preset") as save:
                 actions = buttons["Save As"].menu().actions()
