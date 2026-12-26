@@ -276,8 +276,9 @@ class RevelatorMainWindow(QMainWindow):
             self._channel_edited
         )
         self.fc_panel.warning_changed.connect(self._show_preset_warning)
-        g_rev_m = QGroupBox("Master Reverb DSP")
+        g_rev_m = QGroupBox("Reverb")
         lrm = QVBoxLayout(g_rev_m)
+        lrm.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.rev_ctrl = {}
         for rkey, rmin, rmax, rdef, rfmt in [
             ("decay", 10, 98, 65, lambda v: f"Room Size / Decay: {v}%"),
@@ -505,9 +506,7 @@ class RevelatorMainWindow(QMainWindow):
         gain = self.hw.mic1_comp_gain if self.hw.connected else None
         self.fc_panel.update_reduction(gain, self.fat_btns[0].isChecked())
         channel = self.fc_panel.cur_ch
-        meter = ("in_3", "in_4", "in_6")[channel]
-        level = max(self.hw.meters.get(meter, (0, 0))) if self.hw.connected else 0
-        self.fc_panel.update_input_meter(level, self.fat_btns[channel].isChecked())
+        self.fc_panel.set_fx_enabled(self.fat_btns[channel].isChecked())
         levels = self.hw.output_levels if self.hw.connected else None
         for index, knob in enumerate(self.output_controls):
             knob.setEnabled(levels is not None)

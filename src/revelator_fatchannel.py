@@ -230,9 +230,9 @@ class FatChannelPanel(QWidget):
         self.card = box
         self.band = None
 
-    def _graph_card(self, page, graph, index):
+    def _graph_card(self, page, graph):
         box = QGroupBox("Response")
-        page.insertWidget(index, box, 1)
+        page.addWidget(box, 1)
         layout = QVBoxLayout(box)
         layout.setContentsMargins(5, 3, 5, 5)
         layout.addWidget(graph)
@@ -359,11 +359,10 @@ class FatChannelPanel(QWidget):
         self.s_gate_rng = self._number("Range", "range", -96, 0, -40, "dB")
         self._number("Attack", "attack", .1, 500, 5, "ms", 10)
         self._number("Release", "release", 1, 3000, 120, "ms")
-        self.gate_graph = GateGraph()
-        self.gate_card = self._graph_card(page, self.gate_graph, 2)
-        self._card(page, "Gate Detector", "gate", "gate")
         self._toggle("Expander", "expander", 1)
         self._sidechain()
+        self.gate_graph = GateGraph()
+        self.gate_card = self._graph_card(page, self.gate_graph)
 
         page = self._page("Compressor", "comp")
         self._card(page, "Studio", "comp", "compressor", "studio")
@@ -371,7 +370,6 @@ class FatChannelPanel(QWidget):
         self.s_cp_th = self._number("Threshold", "threshold", -60, 0, -18, "dB")
         self.s_cp_rat = self._number("Ratio", "ratio", 1, 20, 2.5, ":1", 10)
         self.s_cp_mk = self._number("Makeup", "gain", -24, 24, 0, "dB", 10)
-        self._card(page, "Envelope", "comp", "compressor", "studio")
         self.s_cp_att = self._number("Attack", "attack", 1, 200, 10, "ms")
         self.s_cp_rel = self._number("Release", "release", 1, 3000, 150, "ms")
         self.auto = self._toggle("Auto Timing", "automode")
@@ -391,6 +389,8 @@ class FatChannelPanel(QWidget):
         self._toggle("Limit Mode", "mode")
         self._number("Gain", "gain", 0, 100, 55, scale=10)
         self._number("Peak Reduction", "peak", 0, 100, 62.5, scale=10)
+        self.graph = CompressorGraph()
+        self.comp_card = self._graph_card(page, self.graph)
         self._card(page, "Sidechain", "comp", "compressor")
         self._sidechain()
 
@@ -400,8 +400,6 @@ class FatChannelPanel(QWidget):
         self.reduction.setAccessibleName("Estimated compressor gain reduction")
         self.reduction.setToolTip("Mic 1 · Estimated from JaSt field 27 assuming linear gain · 0–30 dB")
         self.layout.addWidget(self.reduction)
-        self.graph = CompressorGraph()
-        self.comp_card = self._graph_card(page, self.graph, 1)
 
         page = self._page("Equalizer", "eq")
         self._card(page, "Parametric", "eq", "EQ", "standard")
@@ -457,9 +455,9 @@ class FatChannelPanel(QWidget):
             params = gate["range"], gate.get("expander", 1), gate["threshold"]
         self.gate_graph.set_curve(params)
 
-    def update_input_meter(self, level, enabled):
-        self.graph.set_meter(level, enabled)
-        self.gate_graph.set_meter(level, enabled)
+    def set_fx_enabled(self, enabled):
+        self.graph.set_fx_enabled(enabled)
+        self.gate_graph.set_fx_enabled(enabled)
 
     def _refresh_curve(self):
         comp = self.presets[self.cur_ch].get("comp", {})
@@ -548,7 +546,7 @@ class FatChannelPanel(QWidget):
         self._loading_ui = True
         try:
             self.reduction.setVisible(ch == 0)
-            self.update_input_meter(0, True)
+            self.set_fx_enabled(True)
             self._refresh_gate_curve()
             self._refresh_curve()
             self.update_reduction(None)

@@ -8,6 +8,24 @@ from revelator_gui import QApplication, RevelatorMainWindow
 
 
 class LayoutTest(unittest.TestCase):
+    def test_compressor_panel_order(self):
+        from revelator_fatchannel import FatChannelPanel
+
+        app = QApplication.instance() or QApplication([])
+        panel = FatChannelPanel(lambda *args: None, lambda: None)
+        panel.pages.setCurrentIndex(1)
+        panel.show()
+        for model in ("Studio", "FET", "Tube", "Studio"):
+            panel.selectors["comp"].setCurrentText(model)
+            app.processEvents()
+            boxes = [box for box, section, _, _ in panel.cards
+                     if section == "comp" and box.isVisible()]
+            boxes.append(panel.comp_card)
+            boxes.sort(key=lambda box: box.x())
+            self.assertEqual([box.title() for box in boxes], [model, "Response", "Sidechain"])
+        self.assertTrue(boxes[0].isAncestorOf(panel.auto))
+        panel.close()
+
     def test_dial_drag_uses_only_vertical_distance(self):
         from PyQt6.QtCore import QPoint, Qt
         from PyQt6.QtTest import QTest

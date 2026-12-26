@@ -373,12 +373,9 @@ class DynamicsGraph(QWidget):
         self.setAccessibleName(f"{self.name} input and output curve")
         self.setToolTip(
             "Dashed line = unity. Amber line = threshold.\n"
-            "The live bar shows relative mixer input activity. "
-            "It cannot be compared to the detector threshold in dB.\n"
             "Attack and release affect timing, not the steady-state curve."
         )
         self.params = None
-        self.level = 0
         self.fx_enabled = True
 
     def set_dark_theme(self, enabled):
@@ -389,9 +386,9 @@ class DynamicsGraph(QWidget):
         self.params = params
         self.update()
 
-    def set_meter(self, level, enabled):
-        if (level, enabled) != (self.level, self.fx_enabled):
-            self.level, self.fx_enabled = level, enabled
+    def set_fx_enabled(self, enabled):
+        if enabled != self.fx_enabled:
+            self.fx_enabled = enabled
             self.update()
 
     def paintEvent(self, event):
@@ -429,14 +426,7 @@ class DynamicsGraph(QWidget):
         p.drawText(3, fm.ascent(), "Output (dB)")
         label = "Input (dB)"
         p.drawText(round(box.center().x() - fm.horizontalAdvance(label) / 2), h - fm.descent(), label)
-        if params:
-            # JaSt mixer meter positions have no verified detector dB calibration.
-            bar = QRectF(w - 60, (line - 6) / 2, 55, 6)
-            p.drawText(w - 65 - fm.horizontalAdvance("Live"), fm.ascent(), "Live")
-            p.fillRect(bar, grid)
-            bar.setWidth(bar.width() * self.level)
-            p.fillRect(bar, accent)
-        else:
+        if not params:
             p.drawText(w - fm.horizontalAdvance("Bypass") - 4, fm.ascent(), "Bypass")
         for db in range(self.output_min, self.output_max + 1, self.tick):
             pos = point(db, db)
@@ -484,8 +474,8 @@ class CompressorGraph(DynamicsGraph):
 class GateGraph(DynamicsGraph):
     name = "Gate"
     output = staticmethod(gate_output)
-    input_span = 120
-    output_min, output_max = -192, 0
+    input_span = 96
+    output_min, output_max = -96, 0
     tick = 24
 
     def __init__(self):
