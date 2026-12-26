@@ -84,7 +84,7 @@ class RevelatorMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Revelator IO 44 — Hardware & DSP Control")
-        # The installer places the icon beside this module. Source runs use assets/.
+        # The AppImage bundles the icon beside this module. Source runs use assets/.
         module_dir = Path(__file__).resolve().parent
         icon = module_dir / "revelator_icon.png"
         if not icon.is_file():

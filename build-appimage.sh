@@ -40,6 +40,7 @@ chmod +x "$appdir/AppRun"
 cp assets/revelator_icon.png "$appdir/revelator-control.png"
 ln -s revelator-control.png "$appdir/.DirIcon"
 cp LICENSE "$appdir/"
+cp udev/99-presonus-revelator.rules "$appdir/"
 cat > "$appdir/revelator-control.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application

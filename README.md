@@ -6,35 +6,27 @@ Control the **PreSonus Revelator IO 44** hardware mixer and on-device DSP from L
 
 See [How the USB protocol works](PROTOCOL.md) for the connection sequence, live controls, metering and preset storage.
 
-## 🚀 Installation
+## Run the AppImage
 
-### 1. Install System Dependencies
-* **Fedora:**
-  ```bash
-  sudo dnf install python3-pyqt6 python3-pyusb
-  ```
-* **Ubuntu / Debian:**
-  ```bash
-  sudo apt install python3-pyqt6 python3-usb
-  ```
-* **Arch Linux:**
-  ```bash
-  sudo pacman -S python-pyqt6 python-pyusb
-  ```
+On x86_64 Linux, open a terminal in the folder containing the AppImage and make it executable.
 
-### 2. Run the Installer
 ```bash
-git clone https://github.com/hpmusicante-pixel/revelator-io44-linux.git
-cd revelator-io44-linux
-bash install.sh
+chmod +x Revelator-Control-x86_64.AppImage
 ```
-Run the installer as your regular user. It copies the app to `~/.local/share/revelator_control/`, creates launchers in `~/.local/bin/` and offers a desktop shortcut. It uses `sudo` to install the system-wide [udev rule](udev/99-presonus-revelator.rules), which grants all local users read/write access to the matching USB device.
 
-If you enabled login startup in an earlier version, the existing `~/.config/autostart/revelator-control.desktop` entry will now open the main window. Disable it in your desktop’s startup settings if you prefer to launch manually.
+If your user needs USB access, extract and install the bundled [udev rule](udev/99-presonus-revelator.rules) once. It grants all local users read/write access to the matching USB device.
 
-### 3. Start the control panel
+```bash
+./Revelator-Control-x86_64.AppImage --appimage-extract 99-presonus-revelator.rules
+sudo install -m 0644 squashfs-root/99-presonus-revelator.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules
+```
 
-Unplug and reconnect the io44 so the new rule takes effect. Launch **Revelator Control (IO 44)** from the application menu or run `~/.local/bin/revelator-control`.
+After installing the rule, unplug and reconnect the io44. Launch the panel as your regular user.
+
+```bash
+./Revelator-Control-x86_64.AppImage
+```
 
 **Connecting can change live audio.** The app attempts to disable Voice FX and restores saved mixer settings, including phantom power. To inspect device presets without restoring settings, use the [read-only diagnostic](#read-only-diagnostic).
 
@@ -90,23 +82,32 @@ python3 src/revelator_presets.py --export channels.json  # New file keyed by pop
 
 ## Keyboard volume knob (optional)
 
-The installer adds `~/.local/bin/revelator-volume`. It needs `pactl` with JSON support (PipeWire with PulseAudio compatibility or PulseAudio). Run `~/.local/bin/revelator-volume check` to see which output it will control without changing the volume.
-
-With the AppImage, use the same commands through `--volume`. The helper still needs `pactl` on the host. For keyboard shortcuts, use the absolute path to the AppImage followed by `--volume up` or `--volume down`.
+The AppImage volume helper requires `pactl` with JSON support on the host (PipeWire with PulseAudio compatibility or PulseAudio). Use `--volume check` to see which output it will control without changing the volume.
 
 ```bash
-./dist/Revelator-Control-x86_64.AppImage --volume check
-./dist/Revelator-Control-x86_64.AppImage --volume up
-./dist/Revelator-Control-x86_64.AppImage --volume down
+./Revelator-Control-x86_64.AppImage --volume check
+./Revelator-Control-x86_64.AppImage --volume up
+./Revelator-Control-x86_64.AppImage --volume down
 ```
 
-In KDE System Settings → Keyboard → Shortcuts, add two command shortcuts. Use the full path to each command if needed.
+In KDE System Settings → Keyboard → Shortcuts, add two command shortcuts. Replace `/path/to` with the absolute path to the folder containing your AppImage.
 
 | Key | Command |
 | --- | --- |
-| Volume Up | `~/.local/bin/revelator-volume up` |
-| Volume Down | `~/.local/bin/revelator-volume down` |
+| Volume Up | `/path/to/Revelator-Control-x86_64.AppImage --volume up` |
+| Volume Down | `/path/to/Revelator-Control-x86_64.AppImage --volume down` |
 
 Reassign the keys from Audio Volume when prompted. Keep the original Audio Volume actions available so the helper can invoke them via `qdbus6` for other outputs. If KDE's action is unavailable, the helper uses `wpctl` in 5% steps. Leave mute and Shift shortcuts unchanged. To undo, remove the command shortcuts and restore the two Audio Volume defaults.
 
 When the default output is the io44, each step changes the hardware headphone level by 2 percentage points. Monitor volume, blend and desktop volume stay unchanged. The helper uses the running control panel over the session bus or accesses USB directly when the panel is closed. Restart an older panel after installing the update so it can accept requests. If USB access fails, the command reports an error instead of changing desktop volume.
+
+## Build the AppImage
+
+On x86_64 Linux, install Python 3 with venv and pip, PyQt6 with QtDBus, PyUSB, libusb and curl. The build script expects libusb at `/usr/lib/libusb-1.0.so.0` and downloads PyInstaller and the AppImage tools on first use. From the repository root, run
+
+```bash
+bash build-appimage.sh
+cd dist
+```
+
+Follow the [launch instructions](#run-the-appimage) from this directory.
