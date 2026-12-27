@@ -1,5 +1,7 @@
 # Revelator Control
 
+![Revelator Control mixer interface](revelator_manager_screenshot.png)
+
 Control the **PreSonus Revelator IO 44** hardware mixer and on-device DSP from Linux. The Python 3 app uses PyQt6 for the interface and PyUSB for device control. Audio stays on the device and in your usual Linux audio stack.
 
 > This version builds on the original work by [hpmusicante-pixel](https://github.com/hpmusicante-pixel/revelator-io44-linux) and includes improvements made with help from OpenAI Codex.
