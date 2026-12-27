@@ -38,6 +38,42 @@ USB status appears below the headset source controls. After a disconnect, plug t
 
 **Menu → Custom Dark Theme** toggles between system and dark themes. The app remembers your choice. On KDE Plasma, the AppImage uses the system Plasma plugin only if available and the Qt versions match exactly. Otherwise it uses bundled Qt defaults.
 
+## Linux Audio Devices (experimental)
+
+With PipeWire and WirePlumber 0.5 (main profile), you can choose individual
+playback and recording devices without switching profiles for each combination.
+This uses **Pro Audio** and requires `pactl`, `pw-dump` and `pw-metadata`. The optional
+UCM files below are independent of this feature.
+
+Pause audio first. Restarting WirePlumber and changing profiles can interrupt
+other applications. From the repository root, install the two files as your user
+(these commands use the default XDG paths).
+
+```sh
+install -Dm644 wireplumber/revelator.lua ~/.local/share/wireplumber/scripts/revelator.lua
+install -Dm644 wireplumber/90-revelator.conf ~/.config/wireplumber/wireplumber.conf.d/90-revelator.conf
+systemctl --user restart wireplumber
+```
+
+Open
+**Menu → Linux Audio Devices…** in Revelator Control. Check
+**Use dynamic audio devices** to switch to Pro Audio, choose the devices to
+expose and click **Apply**. The initial selection is Headphones / Main and
+Mic 1. Removing a device can move active streams to another device or stop them.
+If you uncheck everything, reopen the same dialog to restore devices.
+
+WirePlumber saves one selection for all matching io44 units and manages the
+loopbacks even after the app closes. The raw six-channel playback and
+eight-channel capture nodes are internal. Graph tools can still show them.
+These settings leave the hardware mixer and USB channel count unchanged.
+
+To switch back, uncheck **Use dynamic audio devices** and click **Apply**.
+The app remembers the previous profile per card and falls back to HiFi
+if you started in Pro Audio without a saved profile. To uninstall, delete
+the two installed files above and restart WirePlumber again.
+Run `bash tests/pipewire.sh` from the repository root to test the loopbacks
+on a private PipeWire server with simulated channels.
+
 ## ALSA UCM profiles (optional)
 
 The [io44 profiles](ucm2/USB-Audio/Presonus/io44/Profiles.conf) offer Headphones Only, Headphones + Mic (HiFi), Headphones + Headset Mic, Mic Only, Headset Mic Only and All Channels. All Channels uses ALSA's supplied `Presonus/Revelator-IO-44-HiFi.conf` for three stereo playback pairs, both mono mics, stereo line input and both stereo stream mixes.

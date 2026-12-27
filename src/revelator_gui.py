@@ -18,6 +18,7 @@ from revelator_autogain import AutoGain
 from revelator_usb import RevelatorIO44
 from revelator_diagnostics import Diagnostics
 from revelator_volume import VolumeService
+from revelator_audio import show_audio_devices
 from revelator_theme import DARK_STYLE, FAT_CHANNEL_STYLE
 from revelator_widgets import ResetSlider, ChannelStrip, StudioKnob, PhantomLedButton
 from revelator_fatchannel import FatChannelPanel, channel_packets
@@ -417,6 +418,7 @@ class RevelatorMainWindow(QMainWindow):
         self.output_toggle.setChecked(self.preferences.value("output_toggle", False, type=bool))
         self.output_toggle.toggled.connect(lambda enabled: self.preferences.setValue("output_toggle", enabled))
         menu.addSeparator()
+        menu.addAction("Linux Audio Devices…", lambda: show_audio_devices(self))
         menu.addAction("Diagnostics…", self._show_diagnostics)
         menu.addAction("Reconnect USB", lambda: self._connect_device())
         menu.addSeparator()
