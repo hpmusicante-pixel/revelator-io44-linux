@@ -46,13 +46,13 @@ This uses **Pro Audio** and requires `pactl`, `pw-dump` and `pw-metadata`. The o
 UCM files below are independent of this feature.
 
 Pause audio first. Restarting WirePlumber and changing profiles can interrupt
-other applications. From the repository root, install the two files as your user
-(these commands use the default XDG paths).
+other applications. From the repository root, run the installer as your desktop
+user. It respects `XDG_DATA_HOME` and `XDG_CONFIG_HOME`.
+After installation or removal, enter **y** to restart WirePlumber immediately.
+Press Enter to defer the restart and run `systemctl --user restart wireplumber` later.
 
 ```sh
-install -Dm644 wireplumber/revelator.lua ~/.local/share/wireplumber/scripts/revelator.lua
-install -Dm644 wireplumber/90-revelator.conf ~/.config/wireplumber/wireplumber.conf.d/90-revelator.conf
-systemctl --user restart wireplumber
+./scripts/wireplumber.sh install
 ```
 
 Open
@@ -69,24 +69,39 @@ These settings leave the hardware mixer and USB channel count unchanged.
 
 To switch back, uncheck **Use dynamic audio devices** and click **Apply**.
 The app remembers the previous profile per card and falls back to HiFi
-if you started in Pro Audio without a saved profile. To uninstall, delete
-the two installed files above and restart WirePlumber again.
+if you started in Pro Audio without a saved profile. Then uninstall with
+
+```sh
+./scripts/wireplumber.sh uninstall
+```
+
+Both the WirePlumber and ALSA scripts stop if a destination file differs from
+the repository. Review and back up any local edits before appending `--force`
+to overwrite those files on install or remove them on uninstall.
+
 Run `bash tests/pipewire.sh` from the repository root to test the loopbacks
 on a private PipeWire server with simulated channels.
 
 ## ALSA UCM profiles (optional)
 
-The [io44 profiles](ucm2/USB-Audio/Presonus/io44/Profiles.conf) offer Headphones Only, Headphones + Mic (HiFi), Headphones + Headset Mic, Mic Only, Headset Mic Only and All Channels. All Channels uses ALSA's supplied `Presonus/Revelator-IO-44-HiFi.conf` for three stereo playback pairs, both mono mics, stereo line input and both stereo stream mixes.
+The [io44 profiles](ucm2/USB-Audio/Presonus/io44/Profiles.conf) offer Headphones Only, Headphones + Mic (HiFi), Headphones + Headset Mic, Headphones + Both Mics (separate mono inputs), Mic Only, Headset Mic Only and All Channels. All Channels uses ALSA's supplied `Presonus/Revelator-IO-44-HiFi.conf` for three stereo playback pairs, both mono mics, stereo line input and both stereo stream mixes.
 
 Headphones use USB Playback 1/2. Select **Main Out** as the headset source and use the front-panel Mute button to silence the speakers independently. Changing profiles leaves hardware routing and direct monitoring alone.
 
-On systems with the USB-Audio `conf.d` hook and the supplied io44 HiFi file, run this from the repository root. It skips existing files. If you already have a `conf.d/194f-0424.conf` override, merge the profile selection manually.
+Install the profiles system-wide from the repository root. ALSA must provide
+the USB-Audio `conf.d` hook and the io44 HiFi file.
 
 ```sh
-sudo cp -rn ucm2/USB-Audio/. /usr/share/alsa/ucm2/USB-Audio/
+sudo ./scripts/alsa.sh install
 ```
 
-Reconnect the io44 and select a profile in your sound settings or the **Configuration** tab of **pavucontrol**. To restore the previous profiles, remove only the newly added `/usr/share/alsa/ucm2/USB-Audio/conf.d/194f-0424.conf` and reconnect.
+Reconnect the io44 and select a profile in your sound settings or the
+**Configuration** tab of **pavucontrol**. To remove the profiles and restore
+ALSA's original selection, run the following command and reconnect the io44.
+
+```sh
+sudo ./scripts/alsa.sh uninstall
+```
 
 ## Mixing and monitoring
 
