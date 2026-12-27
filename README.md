@@ -38,6 +38,20 @@ USB status appears below the headset source controls. After a disconnect, plug t
 
 **Menu → Custom Dark Theme** toggles between system and dark themes. The app remembers your choice. On KDE Plasma, the AppImage uses the system Plasma plugin only if available and the Qt versions match exactly. Otherwise it uses bundled Qt defaults.
 
+## ALSA UCM profiles (optional)
+
+The [io44 profiles](ucm2/USB-Audio/Presonus/io44/Profiles.conf) offer Headphones Only, Headphones + Mic (HiFi), Headphones + Headset Mic, Mic Only, Headset Mic Only and All Channels. All Channels uses ALSA's supplied `Presonus/Revelator-IO-44-HiFi.conf` for three stereo playback pairs, both mono mics, stereo line input and both stereo stream mixes.
+
+Headphones use USB Playback 1/2. Select **Main Out** as the headset source and use the front-panel Mute button to silence the speakers independently. Changing profiles leaves hardware routing and direct monitoring alone.
+
+On systems with the USB-Audio `conf.d` hook and the supplied io44 HiFi file, run this from the repository root. It skips existing files. If you already have a `conf.d/194f-0424.conf` override, merge the profile selection manually.
+
+```sh
+sudo cp -rn ucm2/USB-Audio/. /usr/share/alsa/ucm2/USB-Audio/
+```
+
+Reconnect the io44 and select a profile in your sound settings or the **Configuration** tab of **pavucontrol**. To restore the previous profiles, remove only the newly added `/usr/share/alsa/ucm2/USB-Audio/conf.d/194f-0424.conf` and reconnect.
+
 ## Mixing and monitoring
 
 Each of the three mixes has its own faders, mutes and master level. Choose **Main Out (Line 1/2)**, **Stream Mix A** or **Stream Mix B** as the headset source. To make a separate headphone mix, select a stream mix and adjust its faders, including **Reverb Ret**.
