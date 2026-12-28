@@ -323,15 +323,6 @@ class RevelatorMainWindow(QMainWindow):
             target = ("mic", "headset", "line")[hw_ch]
             row.addWidget(self._mute_button(target, "HW Mute", f"Mute {title} on the device across all mixes"))
             gl.addLayout(row)
-            if hw_ch == 0:
-                vfx_row = QHBoxLayout()
-                vfx_row.addWidget(QLabel("Voice FX:"))
-                self.vfx_combo = QComboBox()
-                self.vfx_combo.addItems(["Off", "Doubler", "Detune", "Vocoder", "Ring Mod", "Filter / Echo"])
-                self.vfx_combo.setToolTip("Hardware Voice FX processor on Mic 1")
-                self.vfx_combo.currentIndexChanged.connect(self._on_voice_fx_change)
-                vfx_row.addWidget(self.vfx_combo, 1)
-                gl.addLayout(vfx_row)
             left.addWidget(gb)
 
         gs = QGroupBox("Total Scenes (Full Mixer + DSP)")
@@ -490,11 +481,11 @@ class RevelatorMainWindow(QMainWindow):
         lrm = QVBoxLayout(g_rev_m)
         lrm.setAlignment(Qt.AlignmentFlag.AlignTop)
         type_row = QHBoxLayout()
-        type_row.addWidget(QLabel("Reverb Type:"))
+        type_row.addWidget(QLabel("Reverb Style:"))
         self.rev_type_combo = QComboBox()
-        self.rev_type_combo.addItems(["Room", "Hall", "Plate"])
+        self.rev_type_combo.addItems(["Room (Tight)", "Hall (Large)", "Plate (Bright)", "Custom"])
         self.rev_type_combo.setCurrentIndex(1)
-        self.rev_type_combo.currentIndexChanged.connect(lambda _: self._push_reverb_params())
+        self.rev_type_combo.currentIndexChanged.connect(self._on_reverb_style_selected)
         type_row.addWidget(self.rev_type_combo, 1)
         lrm.addLayout(type_row)
         self.rev_ctrl = {}
@@ -674,12 +665,27 @@ class RevelatorMainWindow(QMainWindow):
         self._safe(lambda: self.hw.set_channel_pan(ch, v / 100.0))
         self._schedule_save()
 
-    def _on_voice_fx_change(self, fx_id: int):
-        self._safe(lambda: self.hw.set_voice_fx(fx_id))
-        self._schedule_save()
+    def _on_reverb_style_selected(self, idx: int):
+        presets = {
+            0: (35, 12, 140),   # Room: coda corta, pre-delay stretto, corpo caldo
+            1: (84, 55, 165),   # Hall: coda lunga e profonda, pre-delay ampio
+            2: (68, 22, 260),   # Plate: brillante e denso sulle voci, basse pulite
+        }
+        if idx in presets:
+            dec_v, pre_v, hpf_v = presets[idx]
+            for rk, val in (("decay", dec_v), ("predelay", pre_v), ("hpf", hpf_v)):
+                if rk in self.rev_ctrl:
+                    sl, lbl, fn = self.rev_ctrl[rk]
+                    sl.blockSignals(True); sl.setValue(val); lbl.setText(fn(val)); sl.blockSignals(False)
+        self._push_reverb_params(from_preset=(idx in presets))
 
-    def _push_reverb_params(self):
-        rtype = self.rev_type_combo.currentIndex() if hasattr(self, "rev_type_combo") else 1
+    def _push_reverb_params(self, from_preset: bool = False):
+        if not from_preset and hasattr(self, "rev_type_combo") and self.rev_type_combo.currentIndex() != 3:
+            self.rev_type_combo.blockSignals(True)
+            self.rev_type_combo.setCurrentIndex(3)
+            self.rev_type_combo.blockSignals(False)
+        idx = self.rev_type_combo.currentIndex() if hasattr(self, "rev_type_combo") else 1
+        rtype = idx if idx in (0, 1, 2) else 1
         dec = self.rev_ctrl["decay"][0].value() / 100.0
         pre = self.rev_ctrl["predelay"][0].value()
         hpf = float(self.rev_ctrl["hpf"][0].value()) if "hpf" in self.rev_ctrl else 175.0
@@ -994,7 +1000,6 @@ class RevelatorMainWindow(QMainWindow):
             "fat_on": {str(c): b.isChecked() for c, b in self.fat_btns.items()},
             "p48_1": self.b48_1.isChecked(),
             "ph_src": self.ph_src_group.checkedId(),
-            "voice_fx": self.vfx_combo.currentIndex() if hasattr(self, "vfx_combo") else 0,
             "reverb_dsp": {
                 "type": self.rev_type_combo.currentIndex() if hasattr(self, "rev_type_combo") else 1,
                 "decay": self.rev_ctrl["decay"][0].value(),
@@ -1055,18 +1060,11 @@ class RevelatorMainWindow(QMainWindow):
                 self.rev_knobs[rid].setValue(int(round(float(db) * 10)), emit=False)
                 self._safe(lambda i=rid, d=float(db): self.hw.set_reverb_send(i, d))
 
-        if "voice_fx" in st and hasattr(self, "vfx_combo"):
-            vfx_id = max(0, min(5, int(st["voice_fx"])))
-            self.vfx_combo.blockSignals(True)
-            self.vfx_combo.setCurrentIndex(vfx_id)
-            self.vfx_combo.blockSignals(False)
-            self._safe(lambda v=vfx_id: self.hw.set_voice_fx(v))
-
         rd = st.get("reverb_dsp")
         if isinstance(rd, dict):
             if "type" in rd and hasattr(self, "rev_type_combo"):
                 self.rev_type_combo.blockSignals(True)
-                self.rev_type_combo.setCurrentIndex(max(0, min(2, int(rd["type"]))))
+                self.rev_type_combo.setCurrentIndex(max(0, min(3, int(rd["type"]))))
                 self.rev_type_combo.blockSignals(False)
             for rk in ("decay", "predelay", "hpf"):
                 if rk in rd and rk in self.rev_ctrl:
