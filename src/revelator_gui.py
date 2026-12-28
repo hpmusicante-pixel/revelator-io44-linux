@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
     QGridLayout, QProgressBar, QDialogButtonBox, QFormLayout, QLineEdit, QMenu,
     QDialog, QFileDialog, QListWidget, QMessageBox, QSplitter, QScrollArea,
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QTabWidget, QGroupBox, QComboBox, QInputDialog, QFrame, QRadioButton, QButtonGroup
+    QLabel, QPushButton, QTabWidget, QGroupBox, QComboBox, QInputDialog, QFrame, QRadioButton, QButtonGroup, QSystemTrayIcon
 )
 from PyQt6.QtCore import Qt, QTimer, QSignalBlocker, QSettings, qVersion
 from PyQt6.QtGui import QActionGroup, QIcon
@@ -305,6 +305,8 @@ class RevelatorMainWindow(QMainWindow):
             save_menu = QMenu(save)
             save_menu.addAction("Save Local Preset", lambda checked=False, c=hw_ch: self._save_preset(c))
             save_menu.addAction("Load Local Preset", lambda checked=False, c=hw_ch: self._open_channel(c))
+            save_menu.addAction("Delete Local Preset…", lambda checked=False, c=hw_ch: self._delete_local_preset(c))
+            save_menu.addSeparator()
             save_menu.addAction("Export Device Preset", self._device_presets)
             save.setMenu(save_menu)
             row.addWidget(save)
@@ -321,7 +323,29 @@ class RevelatorMainWindow(QMainWindow):
             target = ("mic", "headset", "line")[hw_ch]
             row.addWidget(self._mute_button(target, "HW Mute", f"Mute {title} on the device across all mixes"))
             gl.addLayout(row)
+            if hw_ch == 0:
+                vfx_row = QHBoxLayout()
+                vfx_row.addWidget(QLabel("Voice FX:"))
+                self.vfx_combo = QComboBox()
+                self.vfx_combo.addItems(["Off", "Doubler", "Detune", "Vocoder", "Ring Mod", "Filter / Echo"])
+                self.vfx_combo.setToolTip("Hardware Voice FX processor on Mic 1")
+                self.vfx_combo.currentIndexChanged.connect(self._on_voice_fx_change)
+                vfx_row.addWidget(self.vfx_combo, 1)
+                gl.addLayout(vfx_row)
             left.addWidget(gb)
+
+        gs = QGroupBox("Total Scenes (Full Mixer + DSP)")
+        slay = QVBoxLayout(gs)
+        self.scene_combo = QComboBox()
+        self.scene_combo.setPlaceholderText("Select Total Scene…")
+        self.scene_combo.setToolTip("Recall complete mixer, routing, reverb and all channel DSP settings")
+        slay.addWidget(self.scene_combo)
+        srow2 = QHBoxLayout()
+        for lbl_b, fn_b in (("Load", self._load_total_scene), ("Save As…", self._save_total_scene), ("Delete", self._delete_total_scene)):
+            b = QPushButton(lbl_b); b.clicked.connect(fn_b); srow2.addWidget(b)
+        slay.addLayout(srow2)
+        left.addWidget(gs)
+        self._refresh_total_scenes()
 
         gp = QGroupBox("Output Monitoring")
         outputs = QVBoxLayout(gp)
@@ -422,8 +446,14 @@ class RevelatorMainWindow(QMainWindow):
         menu.addAction("Diagnostics…", self._show_diagnostics)
         menu.addAction("Reconnect USB", lambda: self._connect_device())
         menu.addSeparator()
+        self.autostart_action = menu.addAction("Start Minimized in Tray at Login")
+        self.autostart_action.setCheckable(True)
+        self.autostart_action.setChecked(self._is_autostart_enabled())
+        self.autostart_action.toggled.connect(self._toggle_autostart)
+        menu.addSeparator()
         self.reset_action = menu.addAction("Factory Reset…", self._factory_reset)
         self.reset_action.setEnabled(False)
+        menu.addAction("Quit", self._quit_app)
         self.menu_button.setMenu(menu)
         column.addWidget(self.menu_button, alignment=Qt.AlignmentFlag.AlignLeft)
         self.sidebar_split.addWidget(sidebar_panel)
@@ -459,10 +489,19 @@ class RevelatorMainWindow(QMainWindow):
         g_rev_m = QGroupBox("Reverb")
         lrm = QVBoxLayout(g_rev_m)
         lrm.setAlignment(Qt.AlignmentFlag.AlignTop)
+        type_row = QHBoxLayout()
+        type_row.addWidget(QLabel("Reverb Type:"))
+        self.rev_type_combo = QComboBox()
+        self.rev_type_combo.addItems(["Room", "Hall", "Plate"])
+        self.rev_type_combo.setCurrentIndex(1)
+        self.rev_type_combo.currentIndexChanged.connect(lambda _: self._push_reverb_params())
+        type_row.addWidget(self.rev_type_combo, 1)
+        lrm.addLayout(type_row)
         self.rev_ctrl = {}
         for rkey, rmin, rmax, rdef, rfmt in [
             ("decay", 10, 98, 65, lambda v: f"Room Size / Decay: {v}%"),
             ("predelay", 0, 200, 50, lambda v: f"Pre-Delay: {v} ms"),
+            ("hpf", 20, 500, 175, lambda v: f"High-Pass Filter: {v} Hz"),
         ]:
             row = QHBoxLayout()
             lbl = QLabel(rfmt(rdef)); lbl.setMinimumWidth(165)
@@ -635,10 +674,16 @@ class RevelatorMainWindow(QMainWindow):
         self._safe(lambda: self.hw.set_channel_pan(ch, v / 100.0))
         self._schedule_save()
 
+    def _on_voice_fx_change(self, fx_id: int):
+        self._safe(lambda: self.hw.set_voice_fx(fx_id))
+        self._schedule_save()
+
     def _push_reverb_params(self):
+        rtype = self.rev_type_combo.currentIndex() if hasattr(self, "rev_type_combo") else 1
         dec = self.rev_ctrl["decay"][0].value() / 100.0
         pre = self.rev_ctrl["predelay"][0].value()
-        self._safe(lambda: self.hw.send_raw_payload(build_reverb_payload(True, 1, dec, pre, 175.0)))
+        hpf = float(self.rev_ctrl["hpf"][0].value()) if "hpf" in self.rev_ctrl else 175.0
+        self._safe(lambda: self.hw.send_raw_payload(build_reverb_payload(True, rtype, dec, pre, hpf)))
         self._schedule_save()
 
     def _edit_routing(self):
@@ -948,7 +993,14 @@ class RevelatorMainWindow(QMainWindow):
             "pans": {str(c): s.value() for c, s in self.pan_knobs.items()},
             "fat_on": {str(c): b.isChecked() for c, b in self.fat_btns.items()},
             "p48_1": self.b48_1.isChecked(),
-            "ph_src": self.ph_src_group.checkedId(), "reverb_dsp": {"decay": self.rev_ctrl["decay"][0].value(), "predelay": self.rev_ctrl["predelay"][0].value()},
+            "ph_src": self.ph_src_group.checkedId(),
+            "voice_fx": self.vfx_combo.currentIndex() if hasattr(self, "vfx_combo") else 0,
+            "reverb_dsp": {
+                "type": self.rev_type_combo.currentIndex() if hasattr(self, "rev_type_combo") else 1,
+                "decay": self.rev_ctrl["decay"][0].value(),
+                "predelay": self.rev_ctrl["predelay"][0].value(),
+                "hpf": self.rev_ctrl["hpf"][0].value() if "hpf" in self.rev_ctrl else 175,
+            },
             "rev_sends": {str(i): k.value() / 10.0 for i, k in self.rev_knobs.items()},
             "excluded_routes": sorted(f"{c}:{b}" for c, b in self.excluded_routes),
             "mixer": {f"{c}:{b}": st.slider.value() / 10.0 for (c, b), st in self.strips.items()},
@@ -1003,34 +1055,44 @@ class RevelatorMainWindow(QMainWindow):
                 self.rev_knobs[rid].setValue(int(round(float(db) * 10)), emit=False)
                 self._safe(lambda i=rid, d=float(db): self.hw.set_reverb_send(i, d))
 
+        if "voice_fx" in st and hasattr(self, "vfx_combo"):
+            vfx_id = max(0, min(5, int(st["voice_fx"])))
+            self.vfx_combo.blockSignals(True)
+            self.vfx_combo.setCurrentIndex(vfx_id)
+            self.vfx_combo.blockSignals(False)
+            self._safe(lambda v=vfx_id: self.hw.set_voice_fx(v))
+
         rd = st.get("reverb_dsp")
         if isinstance(rd, dict):
-            for rk in ("decay", "predelay"):
-                if rk in rd:
+            if "type" in rd and hasattr(self, "rev_type_combo"):
+                self.rev_type_combo.blockSignals(True)
+                self.rev_type_combo.setCurrentIndex(max(0, min(2, int(rd["type"]))))
+                self.rev_type_combo.blockSignals(False)
+            for rk in ("decay", "predelay", "hpf"):
+                if rk in rd and rk in self.rev_ctrl:
                     sl, lbl, fn = self.rev_ctrl[rk]
                     sl.blockSignals(True); sl.setValue(int(rd[rk])); lbl.setText(fn(int(rd[rk]))); sl.blockSignals(False)
             self._push_reverb_params()
         if "fat_channels" in st:
             self.fc_panel.import_state(st["fat_channels"])
             self._restore_channels(st)
-        # Set all faders before writing sends, including unchanged slider values.
+        # Apply all Master Out faders and Master Mutes FIRST so muted buses never leak audio on startup.
         self._restoring_mixer = True
         try:
-            mutes = st.get("mutes", {})
-            for k, db in st.get("mixer", {}).items():
-                c, b = map(int, k.split(":"))
-                strip = self.strips.get((c, b))
-                if strip:
-                    strip.mute_btn.setChecked(bool(mutes.get(k, False)))
-                    strip.slider.setValue(int(round(float(db) * 10)))
-
             mmutes = st.get("master_mutes", {})
-            for b_s, db in st.get("masters", {}).items():
-                b = int(b_s)
-                mst = self.masters.get(b)
-                if mst:
-                    mst.mute_btn.setChecked(bool(mmutes.get(b_s, False)))
-                    mst.slider.setValue(int(round(float(db) * 10)))
+            masters_saved = st.get("masters", {})
+            for b, mst in self.masters.items():
+                b_s = str(b)
+                mst.mute_btn.setChecked(bool(mmutes.get(b_s, False)))
+                mst.slider.setValue(int(round(float(masters_saved.get(b_s, 0.0)) * 10)))
+
+            mutes = st.get("mutes", {})
+            mixer_saved = st.get("mixer", {})
+            for (c, b), strip in self.strips.items():
+                k = f"{c}:{b}"
+                strip.mute_btn.setChecked(bool(mutes.get(k, False)))
+                if k in mixer_saved:
+                    strip.slider.setValue(int(round(float(mixer_saved[k]) * 10)))
         finally:
             self._restoring_mixer = False
         for cid, bid in self.strips:
@@ -1367,6 +1429,10 @@ class RevelatorMainWindow(QMainWindow):
         self._schedule_save()
 
     def closeEvent(self, event):
+        if getattr(self, "tray", None) and self.tray.isVisible() and not getattr(self, "_force_quit", False):
+            event.ignore()
+            self.hide()
+            return
         if self.calibration is not None:
             self.calibration.reject()
         save_on_close = self._save_timer.isActive() or not self._device_session
@@ -1381,6 +1447,146 @@ class RevelatorMainWindow(QMainWindow):
         self.hw.disconnect()
         event.accept()
         QApplication.quit()
+
+
+    def _scenes_dir(self) -> Path:
+        d = Path(self.last_state_path).parent / "scenes"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _refresh_total_scenes(self):
+        if not hasattr(self, "scene_combo"): return
+        cur = self.scene_combo.currentText()
+        self.scene_combo.clear()
+        for p in sorted(self._scenes_dir().glob("*.json")):
+            self.scene_combo.addItem(p.stem, str(p))
+        if cur and self.scene_combo.findText(cur) >= 0:
+            self.scene_combo.setCurrentIndex(self.scene_combo.findText(cur))
+        if hasattr(self, "tray_scenes_menu"):
+            self._rebuild_tray_scenes_menu()
+
+    def _save_total_scene(self):
+        name, ok = QInputDialog.getText(self, "Save Total Scene", "Scene name:", text=self.scene_combo.currentText() or "Live Scene 1")
+        safe = "".join(c for c in (name or "").strip() if c not in '/\\:*?"<>|').strip()
+        if not ok or not safe: return
+        write_json(self._scenes_dir() / f"{safe}.json", self._collect_state())
+        self._refresh_total_scenes()
+        self.scene_combo.setCurrentIndex(self.scene_combo.findText(safe))
+        self._set_status(f"Saved Total Scene: {safe}", "#3ddc84")
+
+    def _load_total_scene(self, scene_path: str | None = None):
+        p = Path(scene_path or self.scene_combo.currentData() or "")
+        if not p.is_file(): return
+        try:
+            self._restore_state(json.loads(p.read_text(encoding="utf-8")))
+            self._save_last_state()
+            self._set_status(f"Loaded Total Scene: {p.stem}", "#3ddc84")
+        except Exception as err:
+            QMessageBox.warning(self, "Load Total Scene", f"Could not load scene: {err}")
+
+    def _delete_total_scene(self):
+        p, name = self.scene_combo.currentData(), self.scene_combo.currentText()
+        if not p or not name: return
+        if QMessageBox.question(self, "Delete Total Scene", f"Delete total scene '{name}'?") == QMessageBox.StandardButton.Yes:
+            Path(p).unlink(missing_ok=True)
+            self._refresh_total_scenes()
+            self._set_status(f"Deleted Total Scene: {name}", "#ffae42")
+
+    def _delete_local_preset(self, ch: int):
+        files = self.library.files(ch)
+        if not files:
+            QMessageBox.information(self, "Delete Local Preset", f"No local presets found for {CHANNELS[ch]}.")
+            return
+        names = [f.stem for f in files]
+        choice, ok = QInputDialog.getItem(self, f"Delete {CHANNELS[ch]} Preset", "Select preset to delete:", names, 0, False)
+        if ok and choice and QMessageBox.question(self, "Confirm Delete", f"Delete '{choice}'?") == QMessageBox.StandardButton.Yes:
+            target = self.library.directory(ch) / f"{choice}.json"
+            target.unlink(missing_ok=True)
+            if self.overrides.get(ch) == str(target): self.overrides.pop(ch, None)
+            self._refresh_presets(); self._schedule_save()
+            self._set_status(f"Deleted {CHANNELS[ch]} preset: {choice}", "#ffae42")
+
+
+
+    def _autostart_file(self) -> Path:
+        return Path.home() / ".config/autostart/revelator-control.desktop"
+
+    def _is_autostart_enabled(self) -> bool:
+        return self._autostart_file().is_file()
+
+    def _toggle_autostart(self, enabled: bool):
+        f = self._autostart_file()
+        if enabled:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(
+                "[Desktop Entry]\nType=Application\nName=Revelator Control (IO 44)\n"
+                f"Exec={Path.home() / '.local/bin/revelator-control'} --tray\n"
+                f"Icon={Path.home() / '.local/share/revelator_control/revelator_icon.png'}\n"
+                "Terminal=false\nCategories=AudioVideo;Audio;Mixer;\nX-GNOME-Autostart-enabled=true\n",
+                encoding="utf-8",
+            )
+            self._set_status("Autostart in System Tray enabled", "#3ddc84")
+        else:
+            f.unlink(missing_ok=True)
+            self._set_status("Autostart disabled", "#ffae42")
+        for act_name in ("autostart_action", "tray_autostart_action"):
+            act = getattr(self, act_name, None)
+            if act and act.isChecked() != enabled:
+                act.blockSignals(True); act.setChecked(enabled); act.blockSignals(False)
+
+    def _setup_tray(self, app: QApplication):
+        self._force_quit = False
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = None
+            return
+        icon = next((QIcon(str(p)) for p in (
+            Path(__file__).resolve().parent.parent / "assets/revelator_icon.png",
+            Path(__file__).resolve().parent / "revelator_icon.png",
+        ) if p.is_file()), self.windowIcon())
+        self.tray = QSystemTrayIcon(icon, app)
+        self.tray.setToolTip("Revelator IO 44 Control Panel")
+        tmenu = QMenu()
+        act_toggle = tmenu.addAction("Show / Hide Mixer", self._toggle_window_visibility)
+        font = act_toggle.font(); font.setBold(True); act_toggle.setFont(font)
+        tmenu.addSeparator()
+        self.tray_mute_main = tmenu.addAction("Mute Main Out (Line 1/2)")
+        self.tray_mute_main.setCheckable(True)
+        self.tray_mute_main.toggled.connect(lambda m: self.masters[0].mute_btn.setChecked(m))
+        self.masters[0].mute_btn.toggled.connect(self.tray_mute_main.setChecked)
+        self.tray_scenes_menu = tmenu.addMenu("Load Total Scene")
+        self._rebuild_tray_scenes_menu()
+        tmenu.addSeparator()
+        self.tray_autostart_action = tmenu.addAction("Start Minimized at Login (Autostart)")
+        self.tray_autostart_action.setCheckable(True)
+        self.tray_autostart_action.setChecked(self._is_autostart_enabled())
+        self.tray_autostart_action.toggled.connect(self._toggle_autostart)
+        tmenu.addSeparator()
+        tmenu.addAction("Quit", self._quit_app)
+        self.tray.setContextMenu(tmenu)
+        self.tray.activated.connect(lambda r: self._toggle_window_visibility() if r in (
+            QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick) else None)
+        self.tray.show()
+
+    def _rebuild_tray_scenes_menu(self):
+        if not hasattr(self, "tray_scenes_menu"): return
+        self.tray_scenes_menu.clear()
+        scenes = sorted(self._scenes_dir().glob("*.json"))
+        if not scenes:
+            e = self.tray_scenes_menu.addAction("(No saved scenes)"); e.setEnabled(False); return
+        for p in scenes:
+            self.tray_scenes_menu.addAction(p.stem, lambda checked=False, sp=str(p): self._load_total_scene(sp))
+
+    def _toggle_window_visibility(self):
+        if self.isVisible() and not self.isMinimized():
+            self.hide()
+        else:
+            self.showNormal(); self.raise_(); self.activateWindow()
+
+    def _quit_app(self):
+        self._force_quit = True
+        if getattr(self, "tray", None):
+            self.tray.hide()
+        self.close()
 
 
 def _configure_kde_theme():
@@ -1401,6 +1607,7 @@ def _configure_kde_theme():
         break
 
 
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--volume"]:
         from revelator_volume import main as volume_main
@@ -1411,8 +1618,14 @@ if __name__ == "__main__":
     QApplication.setDesktopFileName("revelator-control")
     app = QApplication(sys.argv)
     app.setApplicationDisplayName(APP_NAME)
+    start_tray = "--tray" in sys.argv[1:]
+    app.setQuitOnLastWindowClosed(not start_tray)
     w = RevelatorMainWindow()
+    w._setup_tray(app)
+    if getattr(w, "tray", None) and w.tray.isVisible():
+        app.setQuitOnLastWindowClosed(False)
     volume_service = VolumeService(w.hw)
     volume_service.register()
-    w.show()
+    if not start_tray:
+        w.show()
     sys.exit(app.exec())
