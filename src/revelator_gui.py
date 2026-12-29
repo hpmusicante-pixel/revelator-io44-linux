@@ -278,7 +278,7 @@ class RevelatorMainWindow(QMainWindow):
             fb.setCheckable(True)
             fb.setChecked(True)
             fb.toggled.connect(lambda v, btn=fb: btn.setText("FX On" if v else "FX Off"))
-            fb.toggled.connect(lambda v, c=hw_ch: (self._safe(lambda: self.hw.set_fat_channel_enabled(c, v)), self._schedule_save()))
+            fb.toggled.connect(lambda v, c=hw_ch: (self.fc_panel.channel_tabs.setCurrentIndex(c), self._safe(lambda: self.hw.set_fat_channel_enabled(c, v)), self._schedule_save()))
             self.fat_btns[hw_ch] = fb
             row = QHBoxLayout()
             combo = QComboBox()
@@ -477,6 +477,7 @@ class RevelatorMainWindow(QMainWindow):
             self._channel_edited
         )
         self.fc_panel.warning_changed.connect(self._show_preset_warning)
+        self.fc_panel.push_dsp_btn.clicked.connect(self._push_current_fat_channel)
         g_rev_m = QGroupBox("Reverb")
         lrm = QVBoxLayout(g_rev_m)
         lrm.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -867,12 +868,14 @@ class RevelatorMainWindow(QMainWindow):
             slot, enabled = status[channel]
             previous = self.displayed_slots.get(channel)
             if previous != slot or selected == channel:
-                self.overrides.pop(channel, None)
-                if previous is not None:
-                    self._schedule_save()
+                btn_doc = self.button_presets.get(slot)
+                if btn_doc is not None or (channel not in self.overrides and channel not in self.fc_panel.dirty):
+                    self.overrides.pop(channel, None)
+                    if previous is not None:
+                        self._schedule_save()
+                    self.fc_panel.show_button(channel, btn_doc,
+                                              focus=selected == channel or previous is not None)
                 self.displayed_slots[channel] = slot
-                self.fc_panel.show_button(channel, self.button_presets.get(slot),
-                                          focus=selected == channel or previous is not None)
             if not combo.view().isVisible() and combo.currentData() != self.overrides.get(channel, slot):
                 self._restore_selection(channel)
             self._set_fx_state(channel, enabled)
@@ -1105,7 +1108,7 @@ class RevelatorMainWindow(QMainWindow):
             saved = state.get("channel_sources", {}).get(str(ch))
             if not saved:
                 continue
-            if ch in self.mic_presets and (not status or saved["slot"] != status[ch][0]):
+            if ch in self.mic_presets and not saved.get("edited") and not saved.get("source") and (not status or saved["slot"] != status[ch][0]):
                 continue
             try:
                 self.fc_panel.apply_channel(ch, state["fat_channels"][str(ch)],
@@ -1248,6 +1251,30 @@ class RevelatorMainWindow(QMainWindow):
                 combo.setItemText(i, text.removesuffix(" *") + (" *" if dirty else ""))
         combo.setToolTip(combo.currentText() or "Choose a preset for this input only")
 
+    def _push_current_fat_channel(self):
+        ch = self.fc_panel.cur_ch
+        if not self.hw.connected:
+            QMessageBox.warning(self, "Device Unavailable", "Connect the io44 first.")
+            return
+        try:
+            doc = self.fc_panel.presets[ch]
+            if ch in (0, 1):
+                slot = self.displayed_slots.get(ch, ch * 2)
+                try:
+                    self.hw.select_mic_preset(ch, slot)
+                except Exception:
+                    pass
+                self.hw.set_fat_channel_enabled(ch, True)
+                self._set_fx_state(ch, True)
+            missing = self.fc_panel.apply_channel(ch, doc, self._send_channel_packet, focus=True)
+            self.fc_panel.dirty.add(ch)
+            self._restore_selection(ch)
+            self._schedule_save()
+            detail = "Unchanged: " + ", ".join(missing) if missing else "Applied all Fat Channel controls to DSP"
+            self._set_status(f"{CHANNELS[ch]} · {detail}", "#ffc361" if missing else "#3ddc84")
+        except Exception as error:
+            self._set_status(f"{CHANNELS[ch]} · Push failed: {error}", bold=True)
+
     def _show_preset_warning(self, ch, message):
         self.preset_warning.setText(f"{CHANNELS[ch]} · {message}" if message else "")
         self.preset_warning.setVisible(bool(message))
@@ -1290,6 +1317,14 @@ class RevelatorMainWindow(QMainWindow):
                     self.bank[slot] = doc
             else:
                 doc = json.loads(Path(key).read_text())
+            if ch in (0, 1) and self.hw.connected:
+                slot = self.displayed_slots.get(ch, ch * 2)
+                try:
+                    self.hw.select_mic_preset(ch, slot)
+                except Exception:
+                    pass
+                self.hw.set_fat_channel_enabled(ch, True)
+                self._set_fx_state(ch, True)
             missing = self.fc_panel.apply_channel(ch, doc, self._send_channel_packet)
         except (OSError, ValueError, TypeError, KeyError, OverflowError, RuntimeError) as error:
             QMessageBox.warning(self, "Cannot Load Preset", str(error))
@@ -1476,7 +1511,7 @@ class RevelatorMainWindow(QMainWindow):
         p = Path(scene_path or self.scene_combo.currentData() or "")
         if not p.is_file(): return
         try:
-            self._restore_state(json.loads(p.read_text(encoding="utf-8")))
+            self._apply_state_dict(json.loads(p.read_text(encoding="utf-8")))
             self._save_last_state()
             self._set_status(f"Loaded Total Scene: {p.stem}", "#3ddc84")
         except Exception as err:

@@ -32,9 +32,9 @@ _defaults = from_legacy("Custom", DEFAULT_FC_CHANNEL)
 MODEL_DEFAULTS = {
     "comp": {
         "Studio": _defaults["comp"],
-        "FET": {"__classid": "{1F831EC1-B8AC-4EE9-AD53-54227AF53D58}",
+        "FET": {"__classid": "{1F831EC1-B8AC-4EE9-AD53-54227AF53D58}", "on": 1,
                 "input": -20., "output": -20., "ratio": 0, "attack": .00023, "release": .15},
-        "Tube": {"__classid": "{7F8A4262-D377-48E3-9D48-15D82C400A71}",
+        "Tube": {"__classid": "{7F8A4262-D377-48E3-9D48-15D82C400A71}", "on": 1,
                  "mode": 0, "gain": 55., "peak": 62.5},
     },
     "eq": {
@@ -235,6 +235,7 @@ class FatChannelPanel(QWidget):
         layout = QVBoxLayout(box)
         layout.setContentsMargins(5, 3, 5, 5)
         layout.addWidget(graph)
+        self.graph_cards.append(box)
         return box
 
     def _toggle(self, title, field, default=0):
@@ -332,8 +333,11 @@ class FatChannelPanel(QWidget):
     def _build_ui(self):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(3, 3, 3, 3)
-        self.cards, self.bindings = [], []
+        self.cards, self.graph_cards, self.bindings = [], [], []
         self.channel_tabs = QTabWidget()
+        self.push_dsp_btn = QPushButton("Push to DSP")
+        self.push_dsp_btn.setToolTip("Send all Fat Channel settings of this tab to the io44 DSP now")
+        self.channel_tabs.setCornerWidget(self.push_dsp_btn, Qt.Corner.TopRightCorner)
         outer.addWidget(self.channel_tabs)
         for name in ("Mic", "Headset", "Line 3/4"):
             channel = QWidget()
@@ -343,6 +347,14 @@ class FatChannelPanel(QWidget):
 
         # Share one editor so switching inputs keeps the active processing tab.
         self.device_warnings = {}
+        self.line_in_notice = QLabel(
+            "Line In 3/4 on Revelator io44 has no hardware Fat Channel DSP. "
+            "Only global Reverb (in Output && Reverb) is active for this input."
+        )
+        self.line_in_notice.setWordWrap(True)
+        self.line_in_notice.setStyleSheet("padding: 6px 8px; color: #b0b8c4; font-style: italic;")
+        self.line_in_notice.hide()
+        self.channel_tabs.currentWidget().layout().addWidget(self.line_in_notice)
         self.pages = QTabWidget()
         self.channel_tabs.currentWidget().layout().addWidget(self.pages)
         self.channel_tabs.currentChanged.connect(self._switch_channel)
@@ -457,6 +469,10 @@ class FatChannelPanel(QWidget):
 
         limit = self.presets[self.cur_ch].get("limit", {})
         ceiling = limit.get("threshold") if limit.get("limiteron") else None
+        if self.cur_ch == 2:
+            self.gate_card.setVisible(False)
+            self.comp_card.setVisible(False)
+            return
         stages = self.gate_graph.params, self.graph.params, ceiling
         self.combined_graph.set_curve(stages if any(stage is not None for stage in stages) else None)
 
@@ -491,7 +507,9 @@ class FatChannelPanel(QWidget):
             self._load_ch_to_ui(ch)
 
     def _switch_channel(self, cid: int):
-        self.channel_tabs.widget(cid).layout().addWidget(self.pages)
+        lay = self.channel_tabs.widget(cid).layout()
+        lay.addWidget(self.line_in_notice)
+        lay.addWidget(self.pages)
         self.cur_ch = cid
         self._load_ch_to_ui(cid)
 
@@ -545,10 +563,22 @@ class FatChannelPanel(QWidget):
                     selector.setCurrentIndex(selector.findData(models[section]))
                 if models[section] is None:
                     models[section] = selector.itemData(0)
+            is_line = (ch == 2)
+            self.line_in_notice.setVisible(is_line)
+            if hasattr(self, "push_dsp_btn"):
+                self.push_dsp_btn.setVisible(not is_line)
+            for selector in self.selectors.values():
+                selector.parentWidget().setVisible(not is_line)
+            for gbox in self.graph_cards:
+                gbox.setVisible(not is_line)
             for box, section, group, model in self.cards:
-                box.setVisible(model is None or models[section] == model)
-                enabled = group not in missing
-                box.setEnabled(enabled)
+                if is_line:
+                    box.setVisible(False)
+                    box.setEnabled(False)
+                else:
+                    box.setVisible(model is None or models[section] == model)
+                    enabled = group not in missing
+                    box.setEnabled(enabled)
             for box, section, field, default, display in self.bindings:
                 if box.isHidden():
                     continue
@@ -557,6 +587,7 @@ class FatChannelPanel(QWidget):
                     value = self.hpf_memory[ch] if field == "hpf" else doc.get("filter", {}).get("hpf", 0)
                 display(value)
             self._sync_timing()
+            self._refresh_curves()
         finally:
             self._loading_ui = False
 

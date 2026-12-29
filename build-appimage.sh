@@ -31,7 +31,7 @@ sip_module=$("$python" -c "import PyQt6.sip; print(PyQt6.sip.__file__)")
     --add-binary "$sip_module:PyQt6" \
     --add-data "$PWD/assets/revelator_icon.png:." \
     --add-data "$PWD/assets/theme:theme" \
-    --add-binary /usr/lib/libusb-1.0.so.0:. "$PWD/src/revelator_gui.py"
+    --add-binary "$([ -f /usr/lib64/libusb-1.0.so.0 ] && echo /usr/lib64/libusb-1.0.so.0 || echo /usr/lib/libusb-1.0.so.0):." "$PWD/src/revelator_gui.py"
 
 cat > "$appdir/AppRun" <<'RUN'
 #!/bin/sh
